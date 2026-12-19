@@ -1,0 +1,44 @@
+{
+  "name": "@colonytech/softshell",
+  "version": "1.0.0",
+  "description": "Fixed-boundary-cost reactive UI shell (Pass H 16-byte nodes, N3a 4-state wake reconciliation, N2 involutory rewind, N5 speculative branches, 224-byte IMP-9 seal) in freestanding ISO C11, 0-import WASM, and zero-dependency ESM.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./reconciler": "./src/reconciler.mjs",
+    "./liquidlight-bridge": "./src/liquidlight-bridge.mjs",
+    "./softspace-port": "./src/softspace-port.mjs",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "softshell": "./bin/softshell.mjs"
+  },
+  "files": [
+    "assets",
+    "bin/softshell.mjs",
+    "docs",
+    "examples",
+    "src",
+    "tests",
+    "wasm/softshell.wasm",
+    "Makefile",
+    "install.sh",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node tests/verify_softshell.mjs",
+    "verify": "node bin/softshell.mjs verify",
+    "bench": "node bin/softshell.mjs bench",
+    "demo": "node bin/softshell.mjs demo"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/colonytech/softshell.git"
+  }
+}

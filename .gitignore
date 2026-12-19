@@ -1,0 +1,13 @@
+bin/softshell
+bin/softshell_o0
+bin/softshell_o3
+build/
+tests/bench_fixed_boundary
+tests/bench_fixed_boundary_o0
+tests/bench_fixed_boundary_o3
+tests/*.dSYM/
+*.dSYM/
+*.o
+*.tmp
+node_modules/
+.DS_Store
