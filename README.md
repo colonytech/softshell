@@ -12,6 +12,12 @@
 
 the folded taco-shell mark is derived from an analytic boundary-cut shell membrane whose parametric equations and drafting coordinates are recorded in [`docs/PRIMITIVE.md`](docs/PRIMITIVE.md).
 
+## outer boundary membrane for nested kinetic pods
+
+nested kinetic data structures with local collision certificates inside infinite dyadic `softerspace` charts replace static dense tensors and separate deterministic generative manifold law from sparse `n2` boundary shannon surprise. inside a pod cluster, school-of-fish unified movement lets one sovereign identity inhabit dynamically scaled cavities without an external wire, communicating internally over `highwayman` `grp1` geometric round points while language crosses strictly at the outer entrance encoder and exit document/tool decoder.
+
+`softshell` is that outer entrance/exit language boundary membrane and `n3a = 0` quiescent subtree shield around nested kinetic pods. quiescent subtrees carrying matching `domain_merkle` digests and valid local collision certificates hold `n3a = 0` (`merkle_match_keeps_n3a_sleep`, `valid_cert_zero_work`, `quiet_pod_total_work_zero`) with `0` traversals, `0` hook re-evaluations, `0` dom writes, and `0` optical writes, while active boundary transitions enter and exit through pinned `softshell_header_seal` digests and bounded `<= 64`-owner `sensitive_ui_guard` capture interlocks. `jolt` gives this nested kinetic pod architecture a universal host for any existing open-weight model, and `plato` is our own developed native innerface model built directly on the same verified cavity law (`pod_preserves_confinement`).
+
 ## quickstart
 
 ### run directly from canonical git
@@ -46,10 +52,13 @@ every native optimization is specified and kernel-checked in `lean 4.35.0` (`-Dw
 
 | module | verified theorems |
 |---|---|
+| `proofs/lean/policy.lean` | `native_needs_lean`, `retire_needs_native`, `dependency_witnessed`, `order_inside_each_card`, `preserves_distinction`, `future_separates` |
+| `proofs/lean/algebra.lean` | `packet_no_loss`, `bank_exact`, `bank_unique`, `momentum_conserved`, `kick_reverse`, `exchange_reverse`, `no_horizon_cap` |
 | `proofs/lean/reverse_uno.lean` | `capped_impl_violates_full_domain`, `host_only_renderer_violates_faithfulness`, `fallback_runtime_violates_strip_ablation`, `involution_bijective`, `collapsing_distinguishable_states_violates_continuation` |
 | `proofs/lean/jolt_spec.lean` | `pass_h_involution_exact`, `pass_h_vacuum_unwind_exact`, `bounded_cavity_scale_invariant`, `n3a_of_fin_to_fin`, `trig_plus_n2_exact`, `imp9_single_bit_tamper_refused`, `hash_cache_violates_gate_h6` |
 | `proofs/lean/cavity_core.lean` | `coupled_cavity_transition`, `list_tail_undo_not_injective`, `overwrite_store_not_injective`, `decoupled_generation_breaks_confinement` |
 | `proofs/lean/softshell_focus.lean` | `merkle_match_keeps_n3a_sleep`, `merkle_drift_wakes_fail_closed`, `merkle_xor_delta_involutory`, `header_drift_refused`, `header_resident_bitflip_refused`, `sensitive_guard_bounded_64`, `sensitive_guard_acquire_sets_active`, `softshell_focus_cavity_transition` |
+| `proofs/lean/kinetic_school.lean` | `valid_cert_zero_work`, `quiet_pod_total_work_zero`, `school_couple_conserves_momentum`, `school_couple_left_inv`, `school_couple_right_inv`, `nested_pod_distinct_pbit_banks`, `dynamic_pod_constant_slab`, `shannon_law_plus_surprise_exact`, `predictable_trajectory_zero_surprise`, `pod_preserves_confinement` |
 
 ## declarative esm usage
 
@@ -126,7 +135,7 @@ console.log(app.toString());
 
 measured on one apple m6 (`Mac18,5`, macos `27.0`, apple clang `21.0.0`, homebrew llvm `23.1.7`, node `v26.15.0`, lean `4.35.0`):
 
-- **lean 4.35.0 kernel proof check:** `4` modules (`722` lines, `35` theorems and lemmas, `30` `#print axioms` checks, `0` `sorry`, strictly standard axioms) pass `colony-strip-gate lean --verify-kernel proofs/lean`.
+- **lean 4.35.0 kernel proof check:** `7` modules (`1,162` lines, `67` theorems and lemmas, `62` `#print axioms` checks, `0` `sorry`, strictly standard axioms) pass `colony-strip-gate lean --verify-kernel proofs/lean`.
 - **bit-exact triple parity (`-O0 == -O3 == wasm32-simd128`):** `wasm/softshell.wasm` (`76,676 B`, `0` external imports, `73` exports) matches native c11 `-O0` and `-O3` bit-for-bit (`selftest_hash = 0x053eb843` at `N = 256`, `selftest_hash = 0xfc35be51` at `N = 1,024`, `0` byte differences across verification transcripts).
 - **fail-closed carrier, header, guard, and vault integrity (`negative_control` / `altered`):** `128/128` single-bit flips in `SoftshellNode16`, `256/256` single-bit flips in `SoftshellCell32`, `1,792/1,792` single-bit flips across `SoftshellSeal224`, `1,280/1,280` single-bit flips across `SoftshellHeaderSeal`, and `384/384` single-bit flips across `SoftshellSensitiveGuard` fail closed under `crc-17` (`0x1685B`), sha-256, siphash-2-4-128, and `imp-9` verification.
 - **exact `n2` rewind and zero-leak `n5` speculation:** midpoint and anchor `n2` rewinds restore node slabs, cell slabs, and `domain_merkle` subtree digests bit-for-bit (`memcmp == 0`, `restore_abs_err = 0.0`). concurrent `n5` speculative branches preview and roll back with `0` outer cross-talk, `0` leaked slots, and `1` coalesced free-list span.
@@ -148,7 +157,7 @@ across a `1,000x` increase in mounted nodes (`100` to `100,000`), independent c1
 | path | content |
 |---|---|
 | `architecture-lock.json` | mechanical lean-first, cavity-confinement, affirmative-language, symbol, and 0-import wasm contract |
-| `proofs/lean/*.lean` | lean 4.35.0 proofs (`reverse_uno.lean`, `jolt_spec.lean`, `cavity_core.lean`, `softshell_focus.lean`) |
+| `proofs/lean/*.lean` | lean 4.35.0 proofs (`policy.lean`, `algebra.lean`, `reverse_uno.lean`, `jolt_spec.lean`, `cavity_core.lean`, `softshell_focus.lean`, `kinetic_school.lean`) |
 | `assets/mark.svg`, `assets/mark-dark.svg` | canonical `512x512` folded boundary-cut soft-tortilla svg marks (light `#000000` and dark `#ffffff`) |
 | `docs/PRIMITIVE.md` | analytic euler elastica soft fold, boundary cut, filling strata `n2/n3a/n4/n5`, and drafting dimensions |
 | `src/softshell_core.h`, `src/softshell_core.c` | freestanding iso c11 pass h reactive slab, `n3a` wake queue, `domain_merkle` focus, header seal, sensitive-ui guard, `n2` rewind, `n5` branches, and `224 B` `imp-9` seal |

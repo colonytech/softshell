@@ -8,10 +8,13 @@
     "toolchain": "leanprover/lean4:v4.35.0",
     "root": "proofs/lean",
     "required_files": [
+      "policy.lean",
+      "algebra.lean",
       "reverse_uno.lean",
       "jolt_spec.lean",
       "cavity_core.lean",
-      "softshell_focus.lean"
+      "softshell_focus.lean",
+      "kinetic_school.lean"
     ],
     "required_theorems": [
       "capped_impl_violates_full_domain",
@@ -26,7 +29,17 @@
       "merkle_match_keeps_n3a_sleep",
       "header_drift_refused",
       "sensitive_guard_bounded_64",
-      "softshell_focus_cavity_transition"
+      "softshell_focus_cavity_transition",
+      "valid_cert_zero_work",
+      "quiet_pod_total_work_zero",
+      "school_couple_conserves_momentum",
+      "school_couple_left_inv",
+      "school_couple_right_inv",
+      "nested_pod_distinct_pbit_banks",
+      "dynamic_pod_constant_slab",
+      "shannon_law_plus_surprise_exact",
+      "predictable_trajectory_zero_surprise",
+      "pod_preserves_confinement"
     ],
     "allowed_axioms": [
       "propext",

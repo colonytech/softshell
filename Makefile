@@ -27,7 +27,7 @@ all: native wasm
 
 lean:
 	@mkdir -p build/lean
-	@for m in reverse_uno jolt_spec cavity_core softshell_focus; do \
+	@for m in policy algebra reverse_uno jolt_spec cavity_core softshell_focus kinetic_school; do \
 		LEAN_PATH="$(CURDIR)/build/lean" $(LEAN) -R proofs/lean -DwarningAsError=true -o build/lean/$$m.olean proofs/lean/$$m.lean || exit 1; \
 	done
 	@LEAN_PATH="$(CURDIR)/build/lean" COLONY_LEAN_BIN=$(LEAN) colony-strip-gate lean --verify-kernel proofs/lean
