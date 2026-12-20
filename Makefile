@@ -11,6 +11,7 @@
 CC       ?= cc
 WASM_CC  ?= /opt/homebrew/opt/llvm/bin/clang
 NODE     ?= node
+LEAN     ?= /private/tmp/lean-4.35.0/bin/lean
 
 CFLAGS   := -O3 -std=c11 -Wall -Wextra -Werror -ffp-contract=off
 C0FLAGS  := -O0 -std=c11 -Wall -Wextra -Werror -ffp-contract=off
@@ -20,9 +21,16 @@ WLINK    := -Wl,--no-entry -Wl,--export-dynamic -Wl,--export=__heap_base -Wl,-z,
 CORE_SRC := src/softshell_core.c
 CORE_HDR := src/softshell_core.h
 
-.PHONY: all native wasm test bench clean
+.PHONY: all native wasm lean test bench clean
 
 all: native wasm
+
+lean:
+	@mkdir -p build/lean
+	@for m in reverse_uno jolt_spec cavity_core softshell_focus; do \
+		LEAN_PATH="$(CURDIR)/build/lean" $(LEAN) -R proofs/lean -DwarningAsError=true -o build/lean/$$m.olean proofs/lean/$$m.lean || exit 1; \
+	done
+	@LEAN_PATH="$(CURDIR)/build/lean" COLONY_LEAN_BIN=$(LEAN) colony-strip-gate lean --verify-kernel proofs/lean
 
 native: bin/softshell
 

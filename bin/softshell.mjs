@@ -182,7 +182,7 @@ function cmdInit(args) {
       start: 'node index.mjs',
     },
     dependencies: {
-      '@colonytech/softshell': 'github:colonytech/softshell',
+      '@colonytech/softshell': 'git+https://git.colony.technology/softshell.git',
     },
   };
 

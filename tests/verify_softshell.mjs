@@ -19,10 +19,12 @@ import { fileURLToPath } from 'node:url';
 
 import {
   CELL_REGIME,
+  FOCUS_MAX_SLOTS,
   Fragment,
   N3A,
   NODE_FLAGS,
   NODE_KIND,
+  SENSITIVE_MAX_OWNERS,
   SOFTSPACE_PROGRAMS,
   SoftshellWasmCore,
   createElement,
@@ -36,12 +38,15 @@ import {
   mount,
   mountSync,
   renderToString,
+  useCompiledFocus,
   useEffect,
+  useHeaderSeal,
   useLiquidLight,
   useMemo,
   useN5Branch,
   useRef,
   useRewind,
+  useSensitiveGuard,
   useSoftspace,
   useState,
 } from '../src/index.mjs';
@@ -94,6 +99,12 @@ const requiredSymbols = [
   'ss_set_layout', 'ss_set_phase_track', 'ss_commit', 'ss_settle', 'ss_anchor', 'ss_rewind',
   'ss_rewind_to_anchor', 'ss_n5_begin', 'ss_n5_set_state', 'ss_n5_commit', 'ss_n5_rollback',
   'ss_seal_verify_envelope', 'ss_seal_audit', 'ss_parity_scan', 'ss_selftest',
+  'ss_subtree_digest', 'ss_focus_compile', 'ss_focus_verify', 'ss_focus_verify_subtree',
+  'ss_focus_bind_slot', 'ss_focus_verify_slot', 'ss_focus_evict_slot',
+  'softshell_header_seal', 'softshell_header_verify', 'ss_commit_with_header',
+  'softshell_sensitive_guard_acquire', 'softshell_sensitive_guard_release',
+  'softshell_sensitive_guard_active', 'softshell_sensitive_guard_mask',
+  'softshell_sensitive_guard_count', 'softshell_sensitive_guard_generation',
 ];
 const missingSymbols = requiredSymbols.filter((s) => !exportNames.has(s));
 check('wasm exports complete C11 ABI surface', missingSymbols.length === 0, `exported=${exportNames.size}`);
@@ -570,6 +581,202 @@ const restoredSeal = integratedCore.sealAudit();
 check(
   'negative_control: single-bit carrier alteration refused fail-closed and restored cleanly',
   alteredRead.valid === false && alteredSeal === false && restoredRead.valid === true && restoredSeal === true
+);
+
+// ── 9. Domain-Merkle + Compiled-Focus O(1) Subtree Invalidation ────────────────────────────────
+currentSection = 'merkle-focus';
+let focusHookApi = null;
+let setSiblingTick = null;
+let quiescentPanelRenders = 0;
+
+function QuiescentPanel({ rows }) {
+  quiescentPanelRenders++;
+  focusHookApi = useCompiledFocus();
+  return h('section', { className: 'quiescent' },
+    rows.map((r, i) => h('p', { key: i }, r))
+  );
+}
+
+function ActiveTicker() {
+  const [tick, setTick] = useState(0);
+  setSiblingTick = setTick;
+  return h('span', { className: 'ticker' }, `tick=${tick}`);
+}
+
+const focusRows = Array.from({ length: 32 }, (_, i) => `row-${i}`);
+function FocusWorkspace() {
+  return h('div', { className: 'focus-ws' },
+    h(QuiescentPanel, { rows: focusRows }),
+    h(ActiveTicker, null)
+  );
+}
+
+const focusHost = createVirtualHost();
+const focusApp = await mount(h(FocusWorkspace, null), null, { host: focusHost, maxNodes: 512 });
+const qFiber = focusApp.findFiberByComponent(QuiescentPanel);
+const qDom = focusHost.root.children[0].children[0];
+const qDigest0 = focusApp.focus.digest(qFiber.nodeId);
+const qHandle = focusHookApi.compile();
+const slotRc = focusApp.focus.bindSlot(0, qFiber.nodeId);
+
+check('domain_merkle subtree digest is nonzero and handle compiles cleanly',
+  qDigest0 !== 0n && qHandle !== null && qHandle.expectedDigest === qDigest0 && slotRc === 0 &&
+    focusApp.focus.verify(qHandle) && focusApp.focus.verifySlot(0)
+);
+
+const qRendersAfterMount = quiescentPanelRenders;
+focusHost.resetStats();
+for (let k = 1; k <= 10; k++) setSiblingTick(k);
+focusApp.core.settle();
+focusApp.update(h(FocusWorkspace, null));
+
+check('quiescent subtree stays N3a=0 sleep across sibling updates and top-down update (0 renders, 0 DOM writes)',
+  quiescentPanelRenders === qRendersAfterMount &&
+    focusHost.mutationCount(qDom) === 0 &&
+    focusApp.focus.digest(qFiber.nodeId) === qDigest0 &&
+    focusApp.focus.verify(qHandle) &&
+    focusApp.focus.verifySlot(0) &&
+    focusApp.telemetry.merkleFocusSkips >= 1 &&
+    focusApp.core.stats().focusHits >= 3
+);
+
+// Mutate a deep leaf inside QuiescentPanel directly in WASM -> digest MUST change & focus MUST miss closed!
+const deepLeafNodeId = qFiber.children[0].children[15].nodeId;
+focusApp.core.setState(deepLeafNodeId, 0xCAFEBABEn, 0xBEEF, N3A.DELTA_COMMIT);
+focusApp.core.commit();
+focusApp.core.settle();
+check('deep descendant mutation invalidates root merkle digest and misses closed in O(1)',
+  focusApp.focus.digest(qFiber.nodeId) !== qDigest0 &&
+    focusApp.focus.verify(qHandle) === false &&
+    focusApp.focus.verifySlot(0) === false &&
+    focusApp.core.stats().focusMisses >= 2
+);
+
+// N2 involutory rewind of deep descendant restores exact merkle digest bit-for-bit!
+focusApp.core.rewind(2);
+check('N2 rewind restores exact domain-merkle subtree digest and compiled-focus hit',
+  focusApp.focus.digest(qFiber.nodeId) === qDigest0 &&
+    focusApp.focus.verify(qHandle) === true &&
+    focusApp.focus.verifySlot(0) === true &&
+    focusApp.focus.evictSlot(0) === 0 &&
+    focusApp.focus.verifySlot(0) === false
+);
+
+// ── 10. SHA-Bit Anti-Bitdrift UI Header Seal (Fail-Closed) ─────────────────────────────────────
+currentSection = 'header-seal';
+let headerHookApi = null;
+function SealedShell() {
+  headerHookApi = useHeaderSeal();
+  return h('div', { className: 'sealed' }, 'sealed');
+}
+const hdrApp = await mount(h(SealedShell, null), null, { maxNodes: 128 });
+const ruleDigest = hdrApp.core.sha256('colony.softshell.rule-lock.v1');
+const intentDigest = hdrApp.core.sha256('colony.softshell.original-intent.v1');
+const contDigest = hdrApp.core.sha256('colony.softshell.continuity.v1');
+
+check('unsealed header verify refuses fail-closed before pinning',
+  headerHookApi.verify(ruleDigest, intentDigest, contDigest) === false &&
+    headerHookApi.verify() === false
+);
+check('softshell_header_seal pins rule-lock + original-intent + continuity digests cleanly',
+  headerHookApi.seal(ruleDigest, intentDigest, contDigest) === 0 &&
+    headerHookApi.verify(ruleDigest, intentDigest, contDigest) === true &&
+    headerHookApi.verify() === true &&
+    hdrApp.core.stats().headerSealed === 1
+);
+
+// Candidate single-bit drift in each of the 3 digests refused fail-closed
+const driftedRule = new Uint8Array(ruleDigest); driftedRule[0] ^= 0x01;
+const driftedIntent = new Uint8Array(intentDigest); driftedIntent[16] ^= 0x80;
+const driftedCont = new Uint8Array(contDigest); driftedCont[31] ^= 0x04;
+check('candidate bit-drift in rule-lock, original-intent, or continuity refused fail-closed',
+  headerHookApi.verify(driftedRule, intentDigest, contDigest) === false &&
+    headerHookApi.verify(ruleDigest, driftedIntent, contDigest) === false &&
+    headerHookApi.verify(ruleDigest, intentDigest, driftedCont) === false &&
+    headerHookApi.seal(driftedRule, intentDigest, contDigest) < 0 &&
+    headerHookApi.commitWithHeader(driftedRule, intentDigest, contDigest) < 0 &&
+    headerHookApi.commitWithHeader(ruleDigest, intentDigest, contDigest) >= 0
+);
+
+// Resident single-bit tamper on SoftshellHeaderSeal slab refused fail-closed across transitions
+const hWords = hdrApp.core.headerSealWords();
+hWords[10] ^= 0x00000100;
+const hdrTamperedVerify = headerHookApi.verify(ruleDigest, intentDigest, contDigest);
+const hdrTamperedMutate = hdrApp.core.setState(0, 1234n, 0x1234, N3A.DELTA_COMMIT);
+const hdrTamperedSeal = hdrApp.core.sealAudit();
+hWords[10] ^= 0x00000100;
+check('negative_control: resident header slab single-bit drift blocks verify, state transition, and seal audit',
+  hdrTamperedVerify === false && hdrTamperedMutate === -5 && hdrTamperedSeal === false &&
+    headerHookApi.verify(ruleDigest, intentDigest, contDigest) === true &&
+    hdrApp.core.sealAudit() === true
+);
+
+// ── 11. Bounded <=64-Owner Sensitive-UI Capture Interlock Guard ─────────────────────────────────
+currentSection = 'sensitive-ui-guard';
+const guardBridge = createLiquidLightBridge();
+let guardHookApi = null;
+let toggleSensitive = null;
+
+function SecretPanel() {
+  const [shown, setShown] = useState(true);
+  toggleSensitive = setShown;
+  guardHookApi = useSensitiveGuard(7, shown);
+  return h('section', { className: 'secret-panel' }, shown ? 'protected' : 'hidden');
+}
+
+const guardApp = await mount(h(SecretPanel, null), null, { maxNodes: 128, bridge: guardBridge });
+check('useSensitiveGuard activates capture interlock on mount and blocks liquidlight capture',
+  FOCUS_MAX_SLOTS === 64 && SENSITIVE_MAX_OWNERS === 64 &&
+    guardHookApi.active() === true &&
+    guardHookApi.count() === 1 &&
+    guardHookApi.mask() === (1n << 7n) &&
+    guardBridge.isCaptureBlocked(guardApp.core) === true
+);
+
+toggleSensitive(false);
+check('releasing sensitive panel clears capture interlock cleanly with 0 active owners',
+  guardHookApi.active() === false &&
+    guardHookApi.count() === 0 &&
+    guardHookApi.mask() === 0n &&
+    guardBridge.isCaptureBlocked(guardApp.core) === false
+);
+
+// Acquire all 64 bounded owners (0..63) and refuse owner >= 64 fail-closed
+let all64Ok = true;
+for (let ow = 0; ow < 64; ow++) {
+  if (guardApp.sensitiveGuard.acquire(ow) !== ow + 1) all64Ok = false;
+}
+const overflowAcq = guardApp.sensitiveGuard.acquire(64);
+const overflowRel = guardApp.sensitiveGuard.release(64);
+check('bounded 64-owner bitmask acquires 0..63 and refuses owner >= 64 fail-closed (0 dynamic alloc)',
+  all64Ok &&
+    guardApp.sensitiveGuard.count() === 64 &&
+    guardApp.sensitiveGuard.mask() === 0xFFFFFFFFFFFFFFFFn &&
+    overflowAcq < 0 && overflowRel < 0 &&
+    guardApp.core.stats().heapAllocHotPath === 0
+);
+
+for (let ow = 0; ow < 64; ow++) guardApp.sensitiveGuard.release(ow);
+check('releasing all 64 owners returns guard to inactive cleanly',
+  guardApp.sensitiveGuard.active() === false && guardApp.sensitiveGuard.count() === 0
+);
+
+// Negative control: single-bit alteration on resident SoftshellSensitiveGuard fails closed to active === true
+const gWords = guardApp.core.sensitiveGuardWords();
+gWords[0] ^= 0x00000001;
+const guardTamperedActive = guardApp.sensitiveGuard.active();
+const guardTamperedAcq = guardApp.sensitiveGuard.acquire(0);
+gWords[0] ^= 0x00000001;
+check('negative_control: resident sensitive_ui_guard single-bit alteration fails closed to active',
+  guardTamperedActive === true && guardTamperedAcq < 0 && guardApp.sensitiveGuard.active() === false
+);
+
+// Re-enable panel then unmount -> subscription cleanup releases owner automatically
+toggleSensitive(true);
+const activeBeforeUnmount = guardApp.sensitiveGuard.active();
+guardApp.unmount();
+check('unmounting sensitive component automatically releases its capture interlock owner',
+  activeBeforeUnmount === true && guardApp.sensitiveGuard.active() === false && guardApp.sensitiveGuard.count() === 0
 );
 
 // ── Summary & Optional External Receipt Output ─────────────────────────────────────────────────

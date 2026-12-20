@@ -22,6 +22,9 @@ _Static_assert(sizeof(SoftshellSeal224) == 224, "SoftshellSeal224 must be 224 by
 _Static_assert(sizeof(SsConfig) == 40, "SsConfig must be 40 bytes");
 _Static_assert(sizeof(SsNodeView) == 40, "SsNodeView must be 40 bytes");
 _Static_assert(sizeof(SsCellView) == 56, "SsCellView must be 56 bytes");
+_Static_assert(sizeof(SoftshellFocusHandle) == 32, "SoftshellFocusHandle must be 32 bytes");
+_Static_assert(sizeof(SoftshellHeaderSeal) == 160, "SoftshellHeaderSeal must be 160 bytes");
+_Static_assert(sizeof(SoftshellSensitiveGuard) == 48, "SoftshellSensitiveGuard must be 48 bytes");
 
 /* ── Freestanding Memory Helpers (Zero libc / Zero WASM imports) ──────────────────────────────── */
 
@@ -101,6 +104,19 @@ static inline uint64_t ss_load64(const uint8_t *p) {
 
 static inline uint64_t ss_align16(uint64_t v) {
     return (v + 15u) & ~UINT64_C(15);
+}
+
+static inline uint32_t ss_popcount64(uint64_t x) {
+    x = x - ((x >> 1) & UINT64_C(0x5555555555555555));
+    x = (x & UINT64_C(0x3333333333333333)) + ((x >> 2) & UINT64_C(0x3333333333333333));
+    x = (x + (x >> 4)) & UINT64_C(0x0F0F0F0F0F0F0F0F);
+    return (uint32_t)((x * UINT64_C(0x0101010101010101)) >> 56);
+}
+
+static inline int ss_all_zero32(const uint8_t b[32]) {
+    uint32_t acc = 0u;
+    for (int i = 0; i < 32; i++) acc |= (uint32_t)b[i];
+    return acc == 0u;
 }
 
 /* ── 128-Bit Modular Arithmetic ───────────────────────────────────────────────────────────────── */
@@ -709,6 +725,15 @@ typedef struct {
     uint32_t *phase_pos;
     uint32_t  phase_count;
 
+    /* Domain-merkle subtree digests, compiled-focus slots, header seal & sensitive-UI guard */
+    uint64_t                *subtree_digest;
+    uint32_t                *merkle_parent;
+    SoftshellFocusHandle    *focus_slots;
+    SoftshellHeaderSeal     *header_seal;
+    SoftshellSensitiveGuard *sensitive_guard;
+    uint64_t                 key_merkle[2];
+    uint32_t                 header_seal_active;
+
     /* N2 involutory XOR circular ring */
     SsN2Frame *n2_frames;
     SsN2Delta *n2_deltas;
@@ -784,6 +809,11 @@ typedef struct {
     uint64_t off_prev_awake;
     uint64_t off_phase_list;
     uint64_t off_phase_pos;
+    uint64_t off_subtree_digest;
+    uint64_t off_merkle_parent;
+    uint64_t off_focus_slots;
+    uint64_t off_header_seal;
+    uint64_t off_sensitive_guard;
     uint64_t off_n2_frames;
     uint64_t off_n2_deltas;
     uint64_t off_n2_awake;
@@ -822,8 +852,13 @@ static void ss_compute_layout(const SsConfig *cfg, SsLayout *L) {
     L->off_committed_list = p; p += ss_align16(N * sizeof(uint32_t));
     L->off_committed_n3a  = p; p += ss_align16(N * sizeof(uint8_t));
     L->off_prev_awake     = p; p += ss_align16(N * sizeof(uint32_t));
-    L->off_phase_list     = p; p += ss_align16(N * sizeof(uint32_t));
-    L->off_phase_pos      = p; p += ss_align16(N * sizeof(uint32_t));
+    L->off_phase_list      = p; p += ss_align16(N * sizeof(uint32_t));
+    L->off_phase_pos       = p; p += ss_align16(N * sizeof(uint32_t));
+    L->off_subtree_digest  = p; p += ss_align16(N * sizeof(uint64_t));
+    L->off_merkle_parent   = p; p += ss_align16(N * sizeof(uint32_t));
+    L->off_focus_slots     = p; p += ss_align16(SS_FOCUS_MAX_SLOTS * sizeof(SoftshellFocusHandle));
+    L->off_header_seal     = p; p += ss_align16(sizeof(SoftshellHeaderSeal));
+    L->off_sensitive_guard = p; p += ss_align16(sizeof(SoftshellSensitiveGuard));
     L->bytes_wake = p - wake_start;
 
     uint64_t n2_start = p;
@@ -957,6 +992,132 @@ static void ss_seal_commit(int advance) {
     ss_siphash24_128(G.key_frame, raw, 144u, s->frame.siphash128);
 }
 
+/* ── Domain-Merkle, Anti-Bitdrift Header Seal & Sensitive-UI Guard Internal Helpers ───────────── */
+
+static inline uint32_t ss_node_parent_of(const SoftshellNode16 *n) {
+    if (!((n->lane[2] >> 16) & SS_FLAG_MOUNTED)) return SS_NO_PARENT;
+    uint32_t pp1 = n->lane[0] & 0x3FFFFu;
+    return pp1 ? (pp1 - 1u) : SS_NO_PARENT;
+}
+
+/* Keyed semantic leaf digest: hashes node_id + semantic node/cell fields (excluding transient
+ * n3a wake trit and epoch tags so settling N3a=2 -> N3a=0 preserves subtree_digest identically). */
+static uint64_t ss_merkle_leaf_digest(uint32_t id, const SoftshellNode16 *n, const SoftshellCell32 *c) {
+    if (!((n->lane[2] >> 16) & SS_FLAG_MOUNTED) || ss_is_vacuum4(n->lane)) return 0u;
+    const uint64_t k0 = G.key_merkle[0];
+    const uint64_t k1 = G.key_merkle[1];
+    uint64_t v0 = UINT64_C(0x736f6d6570736575) ^ k0;
+    uint64_t v1 = UINT64_C(0x646f72616e646f6d) ^ k1;
+    uint64_t v2 = UINT64_C(0x6c7967656e657261) ^ k0;
+    uint64_t v3 = UINT64_C(0x7465646279746573) ^ k1;
+
+    uint64_t m = ((uint64_t)id << 32) | (uint64_t)(n->lane[0] & SS_MANT_MASK);
+    v3 ^= m; SS_SIPROUND(v0, v1, v2, v3); SS_SIPROUND(v0, v1, v2, v3); v0 ^= m;
+    m = ((uint64_t)(n->lane[1] & SS_MANT_MASK) << 32) | (uint64_t)(n->lane[2] & SS_MANT_MASK);
+    v3 ^= m; SS_SIPROUND(v0, v1, v2, v3); SS_SIPROUND(v0, v1, v2, v3); v0 ^= m;
+    m = ((uint64_t)(c->lane[0] & SS_MANT_MASK))
+      | ((uint64_t)(c->lane[1] & SS_MANT_MASK) << 23)
+      | ((uint64_t)(c->lane[2] & 0x3FFFFu) << 46);
+    v3 ^= m; SS_SIPROUND(v0, v1, v2, v3); SS_SIPROUND(v0, v1, v2, v3); v0 ^= m;
+    m = ((uint64_t)(c->lane[2] & SS_MANT_MASK) << 32) | (uint64_t)(c->lane[3] & SS_MANT_MASK);
+    v3 ^= m; SS_SIPROUND(v0, v1, v2, v3); SS_SIPROUND(v0, v1, v2, v3); v0 ^= m;
+    m = ((uint64_t)(c->lane[4] & SS_MANT_MASK) << 32) | (uint64_t)(c->lane[5] & SS_MANT_MASK);
+    v3 ^= m; SS_SIPROUND(v0, v1, v2, v3); SS_SIPROUND(v0, v1, v2, v3); v0 ^= m;
+    m = ((uint64_t)(c->lane[6] & SS_MANT_MASK) << 32) | (uint64_t)((c->lane[7] >> 4) & 3u);
+    v3 ^= m; SS_SIPROUND(v0, v1, v2, v3); SS_SIPROUND(v0, v1, v2, v3); v0 ^= m;
+    m = UINT64_C(48) << 56;
+    v3 ^= m; SS_SIPROUND(v0, v1, v2, v3); SS_SIPROUND(v0, v1, v2, v3); v0 ^= m;
+
+    v2 ^= 0xffu;
+    for (int i = 0; i < 4; i++) SS_SIPROUND(v0, v1, v2, v3);
+    uint64_t h = v0 ^ v1 ^ v2 ^ v3;
+    return h != 0u ? h : UINT64_C(0x9E3779B97F4A7C15);
+}
+
+static void ss_merkle_propagate(uint32_t id, uint64_t delta) {
+    if (delta == 0u || !G.subtree_digest || !G.merkle_parent) return;
+    uint32_t cur = id;
+    for (uint32_t hop = 0u; hop < 128u && cur < G.max_nodes; hop++) {
+        G.subtree_digest[cur] ^= delta;
+        uint32_t next = G.merkle_parent[cur];
+        if (next == SS_NO_PARENT || next == cur || next >= G.max_nodes) break;
+        cur = next;
+    }
+}
+
+static void ss_header_seal_compute(const SoftshellHeaderSeal *hs, uint8_t out_sha[32], uint32_t out_carrier[4]) {
+    uint8_t msg[136];
+    msg[0] = 'S'; msg[1] = 'S'; msg[2] = 'H'; msg[3] = 'S';
+    msg[4] = 'v'; msg[5] = '1'; msg[6] = 0u;  msg[7] = 0u;
+    ss_store32(msg + 8,  hs->magic);
+    ss_store32(msg + 12, hs->flags);
+    ss_store64(msg + 16, hs->sealed_epoch);
+    ss_copy(msg + 24,  hs->rule_lock_sha256, 32u);
+    ss_copy(msg + 56,  hs->original_intent_sha256, 32u);
+    ss_copy(msg + 88,  hs->continuity_sha256, 32u);
+    ss_copy(msg + 120, G.key_hdr, 16u);
+    ss_sha256(msg, 136u, out_sha);
+    ss_c16_pack_raw(out_carrier, ss_load64(out_sha), hs->flags & 0x1FFu, 2u);
+}
+
+static int32_t ss_header_resident_ok(void) {
+    if (!G.ready || !G.header_seal) return 0;
+    const SoftshellHeaderSeal *hs = G.header_seal;
+    if (!G.header_seal_active) {
+        return (hs->flags == 0u && hs->magic == 0u) ? 1 : 0;
+    }
+    uint8_t expect_sha[32];
+    uint32_t expect_car[4];
+    uint32_t bad = 0u;
+    bad |= hs->magic ^ SS_HEADER_SEAL_MAGIC;
+    bad |= ((hs->flags & SS_HDR_SEAL_ACTIVE) ^ SS_HDR_SEAL_ACTIVE);
+    bad |= (uint32_t)(ss_node16_check(hs->pass_h_carrier) ^ 1);
+    ss_header_seal_compute(hs, expect_sha, expect_car);
+    bad |= ss_diff_bytes(expect_sha, hs->seal_sha256, 32u);
+    for (int i = 0; i < 4; i++) bad |= expect_car[i] ^ hs->pass_h_carrier[i];
+    return bad == 0u ? 1 : 0;
+}
+
+static inline int32_t ss_header_transition_ok(void) {
+    if (!G.header_seal_active) return 1;
+    if (ss_header_resident_ok()) return 1;
+    G.st.header_drift_refusals++;
+    return 0;
+}
+
+static void ss_guard_compute_mac(const SoftshellSensitiveGuard *sg, uint64_t *out_tag_hi, uint32_t out_carrier[4]) {
+    uint8_t msg[24], tag[16];
+    ss_store64(msg + 0,  sg->owner_mask);
+    ss_store64(msg + 8,  sg->generation);
+    ss_store32(msg + 16, sg->active_count);
+    ss_store32(msg + 20, sg->magic);
+    ss_siphash24_128(G.key_hdr, msg, 24u, tag);
+    *out_tag_hi = ss_load64(tag + 8);
+    ss_c16_pack_raw(out_carrier, ss_load64(tag), sg->active_count & 0x7Fu, sg->owner_mask != 0u ? 2u : 0u);
+}
+
+static void ss_guard_reseal(void) {
+    SoftshellSensitiveGuard *sg = G.sensitive_guard;
+    ss_guard_compute_mac(sg, &sg->tag_hi, sg->pass_h_carrier);
+}
+
+static int32_t ss_guard_integrity_ok(void) {
+    if (!G.ready || !G.sensitive_guard) return 0;
+    const SoftshellSensitiveGuard *sg = G.sensitive_guard;
+    uint64_t exp_hi = 0u;
+    uint32_t exp_car[4];
+    uint32_t bad = 0u;
+    bad |= sg->magic ^ SS_SENSITIVE_GUARD_MAGIC;
+    bad |= sg->active_count ^ ss_popcount64(sg->owner_mask);
+    if (sg->active_count > SS_SENSITIVE_MAX_OWNERS) bad |= 1u;
+    bad |= (uint32_t)(ss_node16_check(sg->pass_h_carrier) ^ 1);
+    ss_guard_compute_mac(sg, &exp_hi, exp_car);
+    uint64_t hdiff = exp_hi ^ sg->tag_hi;
+    bad |= (uint32_t)hdiff | (uint32_t)(hdiff >> 32);
+    for (int i = 0; i < 4; i++) bad |= exp_car[i] ^ sg->pass_h_carrier[i];
+    return bad == 0u ? 1 : 0;
+}
+
 SS_API int32_t ss_seal_verify_envelope(void) {
     if (!G.ready) return 0;
     const SoftshellSeal224 *s = &G.seal;
@@ -977,6 +1138,8 @@ SS_API int32_t ss_seal_verify_envelope(void) {
     ss_serialize_oracle160(raw, &s->frame);
     ss_siphash24_128(G.key_frame, raw, 144u, tag);
     for (int i = 0; i < 16; i++) bad |= (uint32_t)(tag[i] ^ s->frame.siphash128[i]);
+    if (G.header_seal_active && !ss_header_resident_ok()) bad |= 1u;
+    if (!ss_guard_integrity_ok()) bad |= 1u;
     return bad == 0u ? 1 : 0;
 }
 
@@ -1002,6 +1165,12 @@ SS_API uint32_t ss_parity_scan(void) {
     }
     for (int i = 0; i < 4; i++) {
         bad += (uint32_t)(ss_node16_check(G.seal.header + 4 * i) ^ 1);
+    }
+    if (G.header_seal_active && G.header_seal) {
+        bad += (uint32_t)(ss_node16_check(G.header_seal->pass_h_carrier) ^ 1);
+    }
+    if (G.sensitive_guard) {
+        bad += (uint32_t)(ss_node16_check(G.sensitive_guard->pass_h_carrier) ^ 1);
     }
     G.st.parity_failures = bad;
     return bad;
@@ -1149,9 +1318,14 @@ SS_API int32_t ss_init(void *arena, uint64_t arena_bytes, const SsConfig *cfg) {
     G.committed_list = (uint32_t *)(void *)(base + L.off_committed_list);
     G.committed_n3a  = (uint8_t  *)(void *)(base + L.off_committed_n3a);
     G.prev_awake     = (uint32_t *)(void *)(base + L.off_prev_awake);
-    G.phase_list     = (uint32_t *)(void *)(base + L.off_phase_list);
-    G.phase_pos      = (uint32_t *)(void *)(base + L.off_phase_pos);
-    G.n2_frames      = (SsN2Frame *)(void *)(base + L.off_n2_frames);
+    G.phase_list      = (uint32_t *)(void *)(base + L.off_phase_list);
+    G.phase_pos       = (uint32_t *)(void *)(base + L.off_phase_pos);
+    G.subtree_digest  = (uint64_t *)(void *)(base + L.off_subtree_digest);
+    G.merkle_parent   = (uint32_t *)(void *)(base + L.off_merkle_parent);
+    G.focus_slots     = (SoftshellFocusHandle *)(void *)(base + L.off_focus_slots);
+    G.header_seal     = (SoftshellHeaderSeal *)(void *)(base + L.off_header_seal);
+    G.sensitive_guard = (SoftshellSensitiveGuard *)(void *)(base + L.off_sensitive_guard);
+    G.n2_frames       = (SsN2Frame *)(void *)(base + L.off_n2_frames);
     G.n2_deltas      = (SsN2Delta *)(void *)(base + L.off_n2_deltas);
     G.n2_awake_ring  = (uint32_t  *)(void *)(base + L.off_n2_awake);
     G.n5_slots       = (SsN5Slot  *)(void *)(base + L.off_n5_slots);
@@ -1169,7 +1343,13 @@ SS_API int32_t ss_init(void *arena, uint64_t arena_bytes, const SsConfig *cfg) {
         G.aux[i] = 0u;
         G.dirty_n3a[i] = 0u;
         G.phase_pos[i] = SS_NONE_SLOT;
+        G.subtree_digest[i] = 0u;
+        G.merkle_parent[i] = SS_NO_PARENT;
     }
+    ss_zero(G.focus_slots, SS_FOCUS_MAX_SLOTS * sizeof(SoftshellFocusHandle));
+    ss_zero(G.header_seal, sizeof(SoftshellHeaderSeal));
+    ss_zero(G.sensitive_guard, sizeof(SoftshellSensitiveGuard));
+    G.header_seal_active = 0u;
     G.free_head = SS_NONE_SLOT;
     G.free_count = 0u;
     G.next_fresh = 0u;
@@ -1198,6 +1378,14 @@ SS_API int32_t ss_init(void *arena, uint64_t arena_bytes, const SsConfig *cfg) {
     ss_store64(G.key_hdr + 8,   ss_splitmix64(k1 ^ UINT64_C(0xC302)));
     ss_store64(G.key_frame,     ss_splitmix64(k0 ^ UINT64_C(0xD401)));
     ss_store64(G.key_frame + 8, ss_splitmix64(k1 ^ UINT64_C(0xD402)));
+    G.key_merkle[0] = ss_splitmix64(k0 ^ UINT64_C(0xE501));
+    G.key_merkle[1] = ss_splitmix64(k1 ^ UINT64_C(0xE502));
+
+    G.sensitive_guard->magic = SS_SENSITIVE_GUARD_MAGIC;
+    G.sensitive_guard->owner_mask = 0u;
+    G.sensitive_guard->generation = 0u;
+    G.sensitive_guard->active_count = 0u;
+    ss_guard_reseal();
 
     /* Initialize frame header and IMP-9 envelope at epoch 0 (all-vacuum sums = 0) */
     G.sum_nodes.lo = 0u; G.sum_nodes.hi = 0u;
@@ -1284,6 +1472,7 @@ static void ss_enqueue_dirty(uint32_t id, uint32_t n3a_mode) {
 SS_API int32_t ss_mount_node(uint32_t parent_id, uint32_t kind, uint32_t prop_hash,
                              uint32_t state_hash, uint64_t state_val, uint32_t flags) {
     if (!G.ready) return -1;
+    if (!ss_header_transition_ok()) return -5;
     if (kind == SS_KIND_VACUUM || kind > 31u) return -2;
 
     uint32_t parent_plus1 = 0u;
@@ -1330,6 +1519,7 @@ SS_API int32_t ss_mount_node(uint32_t parent_id, uint32_t kind, uint32_t prop_ha
 
 SS_API int32_t ss_unmount_node(uint32_t node_id) {
     if (!G.ready || node_id >= G.max_nodes) return -1;
+    if (!ss_header_transition_ok()) return -5;
     if (!(G.aux[node_id] & SS_AUX_ALLOCATED) || (G.aux[node_id] & SS_AUX_UNMOUNT)) return -2;
     G.aux[node_id] |= SS_AUX_UNMOUNT;
     ss_enqueue_dirty(node_id, SS_N3A_DISCONTINUITY);
@@ -1339,6 +1529,7 @@ SS_API int32_t ss_unmount_node(uint32_t node_id) {
 SS_API int32_t ss_set_state(uint32_t node_id, uint64_t state_val, uint32_t state_hash,
                             uint32_t n3a_mode) {
     if (!G.ready || node_id >= G.max_nodes) return -1;
+    if (!ss_header_transition_ok()) return -5;
     if (!(G.aux[node_id] & SS_AUX_ALLOCATED) || (G.aux[node_id] & SS_AUX_UNMOUNT)) return -2;
 
     SsNodeFields nf;
@@ -1364,6 +1555,7 @@ SS_API int32_t ss_set_state(uint32_t node_id, uint64_t state_val, uint32_t state
 
 SS_API int32_t ss_set_props(uint32_t node_id, uint32_t prop_hash, uint32_t flags) {
     if (!G.ready || node_id >= G.max_nodes) return -1;
+    if (!ss_header_transition_ok()) return -5;
     if (!(G.aux[node_id] & SS_AUX_ALLOCATED) || (G.aux[node_id] & SS_AUX_UNMOUNT)) return -2;
 
     SsNodeFields nf;
@@ -1382,6 +1574,7 @@ SS_API int32_t ss_set_props(uint32_t node_id, uint32_t prop_hash, uint32_t flags
 SS_API int32_t ss_set_layout(uint32_t node_id, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                              uint32_t z_layer, uint32_t port_id, uint32_t cell_regime) {
     if (!G.ready || node_id >= G.max_nodes) return -1;
+    if (!ss_header_transition_ok()) return -5;
     if (!(G.aux[node_id] & SS_AUX_ALLOCATED) || (G.aux[node_id] & SS_AUX_UNMOUNT)) return -2;
 
     SsCellFields cf;
@@ -1401,6 +1594,7 @@ SS_API int32_t ss_set_layout(uint32_t node_id, uint32_t x, uint32_t y, uint32_t 
 
 SS_API int32_t ss_set_phase_track(uint32_t node_id, uint32_t phase, int32_t delta_phase) {
     if (!G.ready || node_id >= G.max_nodes) return -1;
+    if (!ss_header_transition_ok()) return -5;
     if (!(G.aux[node_id] & SS_AUX_ALLOCATED) || (G.aux[node_id] & SS_AUX_UNMOUNT)) return -2;
     if (delta_phase < -64) delta_phase = -64;
     if (delta_phase > 63)  delta_phase = 63;
@@ -1417,6 +1611,7 @@ SS_API int32_t ss_set_phase_track(uint32_t node_id, uint32_t phase, int32_t delt
 
 SS_API int32_t ss_mark_dirty(uint32_t node_id, uint32_t n3a_mode) {
     if (!G.ready || node_id >= G.max_nodes) return -1;
+    if (!ss_header_transition_ok()) return -5;
     if (!(G.aux[node_id] & SS_AUX_ALLOCATED) || (G.aux[node_id] & SS_AUX_UNMOUNT)) return -2;
     const uint32_t mode = n3a_mode & 3u;
     if (mode == SS_N3A_SLEEP) return 0;
@@ -1450,6 +1645,8 @@ static void ss_apply_carrier_write(uint32_t id, const SoftshellNode16 *new_node,
                                    SsCommitRec *rec) {
     SoftshellNode16 old_n = G.nodes[id];
     SoftshellCell32 old_c = G.cells[id];
+    const uint64_t old_leaf = ss_merkle_leaf_digest(id, &old_n, &old_c);
+    const uint32_t old_parent = ss_node_parent_of(&old_n);
     uint32_t dflags = alloc_op;
     uint32_t nx[4] = { 0u, 0u, 0u, 0u };
     uint32_t cx[8] = { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
@@ -1518,6 +1715,19 @@ static void ss_apply_carrier_write(uint32_t id, const SoftshellNode16 *new_node,
 
     if (dflags == 0u) return;
 
+    /* Incremental O(depth) domain-merkle subtree digest propagation (exact XOR involution) */
+    {
+        const uint64_t new_leaf = ss_merkle_leaf_digest(id, &G.nodes[id], &G.cells[id]);
+        if (new_leaf != old_leaf) {
+            if ((G.nodes[id].lane[2] >> 16) & SS_FLAG_MOUNTED) {
+                G.merkle_parent[id] = ss_node_parent_of(&G.nodes[id]);
+            } else if (old_parent != SS_NO_PARENT) {
+                G.merkle_parent[id] = old_parent;
+            }
+            ss_merkle_propagate(id, old_leaf ^ new_leaf);
+        }
+    }
+
     if (rec->recording) {
         if (rec->delta_count >= G.n2_delta_cap) {
             /* Single commit exceeded entire delta ring capacity; drop step-exact history cleanly */
@@ -1548,6 +1758,7 @@ static void ss_apply_carrier_write(uint32_t id, const SoftshellNode16 *new_node,
 
 static uint32_t ss_commit_internal(int settle_only) {
     if (!G.ready) return 0u;
+    if (!ss_header_transition_ok()) return 0u;
 
     /* Preserve pre-commit envelope for bit-exact N2 XOR restoration */
     SoftshellFrameHeader old_hdr = G.hdr;
@@ -1884,6 +2095,8 @@ SS_API int32_t ss_rewind(uint32_t steps) {
             const uint64_t di = f->delta_start + (uint64_t)(j - 1u);
             const SsN2Delta *d = &G.n2_deltas[di % G.n2_delta_cap];
             const uint32_t id = d->node_id;
+            const uint64_t cur_leaf = ss_merkle_leaf_digest(id, &G.nodes[id], &G.cells[id]);
+            const uint32_t cur_parent = ss_node_parent_of(&G.nodes[id]);
 
             if (d->flags & SS_DELTA_NODE) {
                 SoftshellNode16 cur = G.nodes[id];
@@ -1933,6 +2146,19 @@ SS_API int32_t ss_rewind(uint32_t steps) {
                 ss_u128_add(&G.sum_cells, p0);
                 ss_u128_add(&G.sum_cells, p1);
                 G.cells[id] = prev;
+            }
+
+            /* Exact self-inverse XOR rewind of domain-merkle subtree digests */
+            {
+                const uint64_t prev_leaf = ss_merkle_leaf_digest(id, &G.nodes[id], &G.cells[id]);
+                if (prev_leaf != cur_leaf) {
+                    if ((G.nodes[id].lane[2] >> 16) & SS_FLAG_MOUNTED) {
+                        G.merkle_parent[id] = ss_node_parent_of(&G.nodes[id]);
+                    } else if (cur_parent != SS_NO_PARENT) {
+                        G.merkle_parent[id] = cur_parent;
+                    }
+                    ss_merkle_propagate(id, cur_leaf ^ prev_leaf);
+                }
             }
         }
 
@@ -2068,6 +2294,7 @@ static void ss_n5_effective_carriers(const SsN5Branch *b, uint32_t node_id,
 
 SS_API int32_t ss_n5_set_state(int32_t branch_id, uint32_t node_id, uint64_t state_val,
                                uint32_t state_hash, uint32_t n3a_mode) {
+    if (!ss_header_transition_ok()) return -5;
     SsN5Branch *b = ss_n5_get_branch(branch_id);
     if (!b || node_id >= G.max_nodes) return -1;
     if (!((G.nodes[node_id].lane[2] >> 16) & SS_FLAG_MOUNTED)) return -2;
@@ -2105,6 +2332,7 @@ SS_API int32_t ss_n5_set_state(int32_t branch_id, uint32_t node_id, uint64_t sta
 SS_API int32_t ss_n5_set_layout(int32_t branch_id, uint32_t node_id, uint32_t x, uint32_t y,
                                 uint32_t w, uint32_t h, uint32_t z_layer, uint32_t port_id,
                                 uint32_t cell_regime) {
+    if (!ss_header_transition_ok()) return -5;
     SsN5Branch *b = ss_n5_get_branch(branch_id);
     if (!b || node_id >= G.max_nodes) return -1;
     if (!((G.nodes[node_id].lane[2] >> 16) & SS_FLAG_MOUNTED)) return -2;
@@ -2172,6 +2400,7 @@ SS_API int32_t ss_n5_rollback(int32_t branch_id) {
 }
 
 SS_API int32_t ss_n5_commit(int32_t branch_id) {
+    if (!ss_header_transition_ok()) return -5;
     SsN5Branch *b = ss_n5_get_branch(branch_id);
     if (!b) return -1;
 
@@ -2204,6 +2433,264 @@ SS_API int32_t ss_n5_commit(int32_t branch_id) {
     G.st.n5_commits++;
     if (promoted > 0u) ss_commit();
     return (int32_t)promoted;
+}
+
+/* ── Domain-Merkle + Compiled-Focus O(1) Subtree Invalidation ─────────────────────────────────── */
+
+SS_API uint64_t ss_subtree_digest(uint32_t node_id) {
+    if (!G.ready || !G.subtree_digest || node_id >= G.max_nodes) return 0u;
+    if (!ss_node16_check(G.nodes[node_id].lane)) return 0u;
+    if (!((G.nodes[node_id].lane[2] >> 16) & SS_FLAG_MOUNTED)) return 0u;
+    return G.subtree_digest[node_id];
+}
+
+SS_API int32_t ss_focus_compile(uint32_t root_node_id, uint64_t policy_digest,
+                                SoftshellFocusHandle *out) {
+    if (!G.ready || !out || root_node_id >= G.max_nodes) return -1;
+    ss_zero(out, sizeof(*out));
+    if (!ss_header_transition_ok()) return -5;
+    if (!ss_node16_check(G.nodes[root_node_id].lane)) return -2;
+    if (!((G.nodes[root_node_id].lane[2] >> 16) & SS_FLAG_MOUNTED)) return -2;
+    const uint64_t d = G.subtree_digest[root_node_id];
+    if (d == 0u) return -3;
+    out->root_node_id = root_node_id;
+    out->active = 1u;
+    out->expected_digest = d;
+    if (policy_digest != 0u) {
+        out->policy_digest = policy_digest;
+    } else if (G.header_seal_active && G.header_seal) {
+        out->policy_digest = ss_load64(G.header_seal->seal_sha256);
+    } else {
+        out->policy_digest = 0u;
+    }
+    out->compiled_epoch = (uint64_t)G.hdr.epoch;
+    return 0;
+}
+
+SS_API int32_t ss_focus_verify_subtree(uint32_t root_node_id, uint64_t expected_digest) {
+    if (!G.ready || !G.subtree_digest || root_node_id >= G.max_nodes || expected_digest == 0u) {
+        if (G.ready) G.st.focus_misses++;
+        return 0;
+    }
+    if (!ss_header_transition_ok()) {
+        G.st.focus_misses++;
+        return 0;
+    }
+    if (!ss_node16_check(G.nodes[root_node_id].lane)) {
+        G.st.focus_misses++;
+        return 0;
+    }
+    const uint32_t flags = (G.nodes[root_node_id].lane[2] >> 16) & 0x7Fu;
+    const uint32_t n3a = (G.nodes[root_node_id].lane[3] >> 4) & 3u;
+    if (!(flags & SS_FLAG_MOUNTED) || (G.aux[root_node_id] & SS_AUX_QUEUED) || n3a != SS_N3A_SLEEP) {
+        G.st.focus_misses++;
+        return 0;
+    }
+    if (G.subtree_digest[root_node_id] != expected_digest) {
+        G.st.focus_misses++;
+        return 0;
+    }
+    G.st.focus_hits++;
+    G.st.focus_subtrees_skipped++;
+    return 1;
+}
+
+SS_API int32_t ss_focus_verify(const SoftshellFocusHandle *handle) {
+    if (!G.ready || !handle || handle->active != 1u) {
+        if (G.ready) G.st.focus_misses++;
+        return 0;
+    }
+    if (handle->policy_digest != 0u && G.header_seal_active && G.header_seal) {
+        if (!ss_header_resident_ok() ||
+            handle->policy_digest != ss_load64(G.header_seal->seal_sha256)) {
+            G.st.focus_misses++;
+            G.st.header_drift_refusals++;
+            return 0;
+        }
+    }
+    return ss_focus_verify_subtree(handle->root_node_id, handle->expected_digest);
+}
+
+SS_API int32_t ss_focus_bind_slot(uint32_t slot, uint32_t root_node_id, uint64_t policy_digest) {
+    if (!G.ready || !G.focus_slots || slot >= SS_FOCUS_MAX_SLOTS) return -1;
+    SoftshellFocusHandle h;
+    int32_t rc = ss_focus_compile(root_node_id, policy_digest, &h);
+    if (rc != 0) return rc;
+    G.focus_slots[slot] = h;
+    return 0;
+}
+
+SS_API int32_t ss_focus_verify_slot(uint32_t slot) {
+    if (!G.ready || !G.focus_slots || slot >= SS_FOCUS_MAX_SLOTS) {
+        if (G.ready) G.st.focus_misses++;
+        return 0;
+    }
+    return ss_focus_verify(&G.focus_slots[slot]);
+}
+
+SS_API int32_t ss_focus_evict_slot(uint32_t slot) {
+    if (!G.ready || !G.focus_slots || slot >= SS_FOCUS_MAX_SLOTS) return -1;
+    ss_zero(&G.focus_slots[slot], sizeof(SoftshellFocusHandle));
+    return 0;
+}
+
+SS_API const SoftshellFocusHandle *ss_focus_slot_view(uint32_t slot) {
+    if (!G.ready || !G.focus_slots || slot >= SS_FOCUS_MAX_SLOTS) return NULL;
+    return &G.focus_slots[slot];
+}
+
+/* ── SHA-Bit Anti-Bitdrift UI Header Seal (Fail-Closed) ───────────────────────────────────────── */
+
+SS_API int32_t softshell_header_seal(const uint8_t rule_lock_sha256[32],
+                                     const uint8_t original_intent_sha256[32],
+                                     const uint8_t continuity_sha256[32]) {
+    if (!G.ready || !G.header_seal) return -1;
+    if (!rule_lock_sha256 || !original_intent_sha256 || !continuity_sha256) return -1;
+    if (ss_all_zero32(rule_lock_sha256) || ss_all_zero32(original_intent_sha256) ||
+        ss_all_zero32(continuity_sha256)) {
+        G.st.header_drift_refusals++;
+        return -2;
+    }
+    if (G.header_seal_active) {
+        if (!ss_header_resident_ok() ||
+            ss_diff_bytes(G.header_seal->rule_lock_sha256, rule_lock_sha256, 32u) != 0u ||
+            ss_diff_bytes(G.header_seal->original_intent_sha256, original_intent_sha256, 32u) != 0u ||
+            ss_diff_bytes(G.header_seal->continuity_sha256, continuity_sha256, 32u) != 0u) {
+            G.st.header_drift_refusals++;
+            return -3;
+        }
+        return 0;
+    }
+    SoftshellHeaderSeal *hs = G.header_seal;
+    hs->magic = SS_HEADER_SEAL_MAGIC;
+    hs->flags = SS_HDR_SEAL_ACTIVE;
+    hs->sealed_epoch = (uint64_t)G.hdr.epoch;
+    ss_copy(hs->rule_lock_sha256, rule_lock_sha256, 32u);
+    ss_copy(hs->original_intent_sha256, original_intent_sha256, 32u);
+    ss_copy(hs->continuity_sha256, continuity_sha256, 32u);
+    ss_header_seal_compute(hs, hs->seal_sha256, hs->pass_h_carrier);
+    G.header_seal_active = 1u;
+    G.st.header_sealed = 1u;
+    return 0;
+}
+
+SS_API int32_t softshell_header_verify(const uint8_t rule_lock_sha256[32],
+                                       const uint8_t original_intent_sha256[32],
+                                       const uint8_t continuity_sha256[32]) {
+    if (!G.ready || !G.header_seal || !G.header_seal_active) {
+        if (G.ready) G.st.header_drift_refusals++;
+        return 0;
+    }
+    if (!ss_header_resident_ok()) {
+        G.st.header_drift_refusals++;
+        return 0;
+    }
+    const int any_ptr = (rule_lock_sha256 != NULL) || (original_intent_sha256 != NULL) ||
+                        (continuity_sha256 != NULL);
+    const int all_ptr = (rule_lock_sha256 != NULL) && (original_intent_sha256 != NULL) &&
+                        (continuity_sha256 != NULL);
+    if (any_ptr && !all_ptr) {
+        G.st.header_drift_refusals++;
+        return 0;
+    }
+    if (all_ptr) {
+        uint32_t diff = ss_diff_bytes(G.header_seal->rule_lock_sha256, rule_lock_sha256, 32u)
+                      | ss_diff_bytes(G.header_seal->original_intent_sha256, original_intent_sha256, 32u)
+                      | ss_diff_bytes(G.header_seal->continuity_sha256, continuity_sha256, 32u);
+        if (diff != 0u) {
+            G.st.header_drift_refusals++;
+            return 0;
+        }
+    }
+    G.st.header_verifies++;
+    return 1;
+}
+
+SS_API int32_t ss_commit_with_header(const uint8_t rule_lock_sha256[32],
+                                     const uint8_t original_intent_sha256[32],
+                                     const uint8_t continuity_sha256[32]) {
+    if (!G.ready) return -1;
+    if (!rule_lock_sha256 || !original_intent_sha256 || !continuity_sha256) {
+        G.st.header_drift_refusals++;
+        return -5;
+    }
+    if (!softshell_header_verify(rule_lock_sha256, original_intent_sha256, continuity_sha256)) {
+        return -5;
+    }
+    return (int32_t)ss_commit();
+}
+
+SS_API const SoftshellHeaderSeal *ss_header_seal_view(void) {
+    return G.ready ? G.header_seal : NULL;
+}
+
+SS_API uint32_t *ss_header_seal_words(void) {
+    return G.ready ? (uint32_t *)(void *)G.header_seal : NULL;
+}
+
+/* ── Bounded <=64-Owner Sensitive-UI Capture Interlock Guard ──────────────────────────────────── */
+
+SS_API int32_t softshell_sensitive_guard_acquire(uint32_t owner_id) {
+    if (!G.ready || !G.sensitive_guard) return -1;
+    if (owner_id >= SS_SENSITIVE_MAX_OWNERS) return -2;
+    if (!ss_guard_integrity_ok()) return -3;
+    SoftshellSensitiveGuard *sg = G.sensitive_guard;
+    const uint64_t bit = UINT64_C(1) << owner_id;
+    if ((sg->owner_mask & bit) == 0u) {
+        sg->owner_mask |= bit;
+        sg->active_count = ss_popcount64(sg->owner_mask);
+        sg->generation++;
+        ss_guard_reseal();
+    }
+    G.st.sensitive_guard_acquires++;
+    G.st.sensitive_guard_active_owners = sg->active_count;
+    G.st.sensitive_guard_generation = sg->generation;
+    return (int32_t)sg->active_count;
+}
+
+SS_API int32_t softshell_sensitive_guard_release(uint32_t owner_id) {
+    if (!G.ready || !G.sensitive_guard) return -1;
+    if (owner_id >= SS_SENSITIVE_MAX_OWNERS) return -2;
+    if (!ss_guard_integrity_ok()) return -3;
+    SoftshellSensitiveGuard *sg = G.sensitive_guard;
+    const uint64_t bit = UINT64_C(1) << owner_id;
+    if ((sg->owner_mask & bit) != 0u) {
+        sg->owner_mask &= ~bit;
+        sg->active_count = ss_popcount64(sg->owner_mask);
+        ss_guard_reseal();
+    }
+    G.st.sensitive_guard_releases++;
+    G.st.sensitive_guard_active_owners = sg->active_count;
+    return (int32_t)sg->active_count;
+}
+
+SS_API int32_t softshell_sensitive_guard_active(void) {
+    if (!G.ready || !G.sensitive_guard) return 1; /* fail-closed when uninitialized */
+    if (!ss_guard_integrity_ok()) return 1;        /* fail-closed on resident tamper */
+    return G.sensitive_guard->owner_mask != 0u ? 1 : 0;
+}
+
+SS_API uint64_t softshell_sensitive_guard_mask(void) {
+    if (!G.ready || !G.sensitive_guard || !ss_guard_integrity_ok()) return ~UINT64_C(0);
+    return G.sensitive_guard->owner_mask;
+}
+
+SS_API uint32_t softshell_sensitive_guard_count(void) {
+    if (!G.ready || !G.sensitive_guard || !ss_guard_integrity_ok()) return SS_SENSITIVE_MAX_OWNERS;
+    return G.sensitive_guard->active_count;
+}
+
+SS_API uint64_t softshell_sensitive_guard_generation(void) {
+    if (!G.ready || !G.sensitive_guard || !ss_guard_integrity_ok()) return 0u;
+    return G.sensitive_guard->generation;
+}
+
+SS_API const SoftshellSensitiveGuard *ss_sensitive_guard_view(void) {
+    return G.ready ? G.sensitive_guard : NULL;
+}
+
+SS_API uint32_t *ss_sensitive_guard_words(void) {
+    return G.ready ? (uint32_t *)(void *)G.sensitive_guard : NULL;
 }
 
 /* ── Deterministic Bit-Exact Selftest (-O0 == -O3 == wasm32-simd128) ──────────────────────────── */
@@ -2440,6 +2927,135 @@ SS_API int32_t ss_selftest(void *arena, uint64_t arena_bytes, uint32_t n_nodes, 
     if (!ss_seal_audit() || ss_parity_scan() != 0u) out->rewind_errors++;
     for (int i = 0; i < 8; i++) fnv = ss_fnv_mix32(fnv, rewound_digest[i]);
 
+    /* 7. Domain-merkle + compiled-focus O(1) subtree verification, sensitive-UI guard (<=64),
+     *    and SHA-bit anti-bitdrift header seal fail-closed verification */
+    {
+        /* 7a. Subtree 1 (rooted at node 1) vs sibling subtree 2 (rooted at node 2) */
+        const uint64_t d_sub1 = ss_subtree_digest(1u);
+        const uint64_t d_sub2 = ss_subtree_digest(2u);
+        if (d_sub1 == 0u || d_sub2 == 0u || d_sub1 == d_sub2) out->focus_errors++;
+        SoftshellFocusHandle fh1;
+        if (ss_focus_compile(1u, 0u, &fh1) != 0) out->focus_errors++;
+        if (ss_focus_bind_slot(0u, 1u, 0u) != 0) out->focus_errors++;
+        if (ss_focus_verify(&fh1) != 1 || ss_focus_verify_slot(0u) != 1) out->focus_errors++;
+
+        /* Mutate sibling subtree 2 (node 2): subtree 1 MUST stay asleep and verify unchanged in O(1) */
+        ss_set_state(2u, UINT64_C(0xF0C05001), 0x4242u, SS_N3A_DELTA_COMMIT);
+        ss_commit();
+        ss_settle();
+        if (ss_subtree_digest(1u) != d_sub1) out->focus_errors++;
+        if (ss_focus_verify(&fh1) != 1 || ss_focus_verify_slot(0u) != 1) out->focus_errors++;
+        if (ss_subtree_digest(2u) == d_sub2) out->focus_errors++;
+
+        /* Mutate a deep descendant of node 1 (child 5 = 1*4+1, grandchild 21 = 5*4+1):
+         * subtree 1's merkle digest MUST change and compiled-focus MUST miss closed! */
+        const uint32_t deep_child = (21u < n_nodes) ? 21u : 5u;
+        ss_set_state(deep_child, UINT64_C(0xD339CAFE), 0x9191u, SS_N3A_DELTA_COMMIT);
+        ss_commit();
+        ss_settle();
+        if (ss_subtree_digest(1u) == d_sub1) out->focus_errors++;
+        if (ss_focus_verify(&fh1) != 0 || ss_focus_verify_slot(0u) != 0) out->focus_errors++;
+
+        /* Rewind 2 epochs (4 N2 frames) -> subtree 1 & 2 digests restore bit-for-bit! */
+        if (ss_rewind(4u) != 4) out->focus_errors++;
+        if (ss_subtree_digest(1u) != d_sub1 || ss_subtree_digest(2u) != d_sub2) out->focus_errors++;
+        if (ss_focus_verify(&fh1) != 1 || ss_focus_verify_slot(0u) != 1) out->focus_errors++;
+        ss_focus_evict_slot(0u);
+        fnv = ss_fnv_mix32(fnv, (uint32_t)(d_sub1 ^ (d_sub1 >> 32) ^ d_sub2));
+
+        /* 7b. Bounded <=64-owner sensitive_ui_guard capture interlock + 384/384 bit tamper */
+        if (softshell_sensitive_guard_active() != 0 || softshell_sensitive_guard_count() != 0u) {
+            out->sensitive_guard_errors++;
+        }
+        for (uint32_t ow = 0u; ow < SS_SENSITIVE_MAX_OWNERS; ow++) {
+            if (softshell_sensitive_guard_acquire(ow) != (int32_t)(ow + 1u)) {
+                out->sensitive_guard_errors++;
+            }
+        }
+        if (softshell_sensitive_guard_active() != 1 ||
+            softshell_sensitive_guard_count() != SS_SENSITIVE_MAX_OWNERS ||
+            softshell_sensitive_guard_mask() != ~UINT64_C(0)) {
+            out->sensitive_guard_errors++;
+        }
+        /* Out-of-bounds owner >= 64 refused fail-closed */
+        if (softshell_sensitive_guard_acquire(64u) >= 0 ||
+            softshell_sensitive_guard_acquire(1024u) >= 0 ||
+            softshell_sensitive_guard_release(64u) >= 0) {
+            out->sensitive_guard_errors++;
+        }
+        for (uint32_t ow = 0u; ow < SS_SENSITIVE_MAX_OWNERS; ow++) {
+            if (softshell_sensitive_guard_release(ow) != (int32_t)(SS_SENSITIVE_MAX_OWNERS - 1u - ow)) {
+                out->sensitive_guard_errors++;
+            }
+        }
+        if (softshell_sensitive_guard_active() != 0 || softshell_sensitive_guard_count() != 0u) {
+            out->sensitive_guard_errors++;
+        }
+        uint8_t *sg_bytes = (uint8_t *)(void *)G.sensitive_guard;
+        for (uint32_t bit = 0u; bit < (uint32_t)(sizeof(SoftshellSensitiveGuard) * 8u); bit++) {
+            out->tamper_guard_tested++;
+            sg_bytes[bit >> 3] ^= (uint8_t)(1u << (bit & 7u));
+            int32_t act = softshell_sensitive_guard_active();
+            int32_t acq = softshell_sensitive_guard_acquire(0u);
+            sg_bytes[bit >> 3] ^= (uint8_t)(1u << (bit & 7u));
+            if (act == 1 && acq < 0) out->tamper_guard_detected++;
+        }
+        if (softshell_sensitive_guard_active() != 0) out->sensitive_guard_errors++;
+        fnv = ss_fnv_mix32(fnv, (uint32_t)softshell_sensitive_guard_generation());
+
+        /* 7c. SHA-bit anti-bitdrift UI header seal + 1280/1280 resident bit tamper */
+        uint8_t d_rule[32], d_intent[32], d_cont[32];
+        static const uint8_t m_rule[16]   = "softshell.rule1";
+        static const uint8_t m_intent[16] = "softshell.int01";
+        static const uint8_t m_cont[16]   = "softshell.cnt01";
+        ss_sha256(m_rule, 15u, d_rule);
+        ss_sha256(m_intent, 15u, d_intent);
+        ss_sha256(m_cont, 15u, d_cont);
+
+        if (softshell_header_verify(d_rule, d_intent, d_cont) != 0) out->header_seal_errors++;
+        if (softshell_header_seal(d_rule, d_intent, d_cont) != 0) out->header_seal_errors++;
+        if (softshell_header_verify(d_rule, d_intent, d_cont) != 1 ||
+            softshell_header_verify(NULL, NULL, NULL) != 1) {
+            out->header_seal_errors++;
+        }
+        /* Candidate single-bit drift in rule_lock / original_intent / continuity refused fail-closed */
+        d_rule[0] ^= 0x01u;
+        if (softshell_header_verify(d_rule, d_intent, d_cont) != 0 ||
+            softshell_header_seal(d_rule, d_intent, d_cont) >= 0 ||
+            ss_commit_with_header(d_rule, d_intent, d_cont) >= 0) {
+            out->header_seal_errors++;
+        }
+        d_rule[0] ^= 0x01u;
+        d_intent[15] ^= 0x80u;
+        if (softshell_header_verify(d_rule, d_intent, d_cont) != 0 ||
+            ss_commit_with_header(d_rule, d_intent, d_cont) >= 0) {
+            out->header_seal_errors++;
+        }
+        d_intent[15] ^= 0x80u;
+        d_cont[31] ^= 0x04u;
+        if (softshell_header_verify(d_rule, d_intent, d_cont) != 0 ||
+            ss_commit_with_header(d_rule, d_intent, d_cont) >= 0) {
+            out->header_seal_errors++;
+        }
+        d_cont[31] ^= 0x04u;
+
+        /* Exhaustive 1280/1280 resident single-bit tamper refusal on SoftshellHeaderSeal */
+        uint8_t *hs_bytes = (uint8_t *)(void *)G.header_seal;
+        for (uint32_t bit = 0u; bit < (uint32_t)(sizeof(SoftshellHeaderSeal) * 8u); bit++) {
+            out->tamper_header_tested++;
+            hs_bytes[bit >> 3] ^= (uint8_t)(1u << (bit & 7u));
+            int32_t hv = softshell_header_verify(d_rule, d_intent, d_cont);
+            int32_t mv = ss_set_state(2u, UINT64_C(0x9999), 0x9999u, SS_N3A_DELTA_COMMIT);
+            int32_t ev = ss_seal_verify_envelope();
+            hs_bytes[bit >> 3] ^= (uint8_t)(1u << (bit & 7u));
+            if (hv == 0 && mv == -5 && ev == 0) out->tamper_header_detected++;
+        }
+        if (softshell_header_verify(d_rule, d_intent, d_cont) != 1 || !ss_seal_audit()) {
+            out->header_seal_errors++;
+        }
+        for (int i = 0; i < 8; i++) fnv = ss_fnv_mix32(fnv, G.header_seal->seal_sha256[i]);
+    }
+
     out->selftest_hash = fnv;
     out->passed = (out->hilbert_errors == 0u &&
                    out->zeckendorf_errors == 0u &&
@@ -2452,7 +3068,12 @@ SS_API int32_t ss_selftest(void *arena, uint64_t arena_bytes, uint32_t n_nodes, 
                    out->n5_freelist_fragments == 1u &&
                    out->tamper_node_detected == out->tamper_node_tested &&
                    out->tamper_cell_detected == out->tamper_cell_tested &&
-                   out->tamper_seal_detected == out->tamper_seal_tested) ? 1u : 0u;
+                   out->tamper_seal_detected == out->tamper_seal_tested &&
+                   out->focus_errors == 0u &&
+                   out->header_seal_errors == 0u &&
+                   out->sensitive_guard_errors == 0u &&
+                   out->tamper_header_detected == out->tamper_header_tested &&
+                   out->tamper_guard_detected == out->tamper_guard_tested) ? 1u : 0u;
     return out->passed ? 0 : -10;
 }
 
@@ -2490,8 +3111,10 @@ static int run_verify_cmd(uint32_t n_nodes, uint64_t seed) {
            "\"hilbert_errors\":%u,\"zeckendorf_errors\":%u,\"parity_errors\":%u,"
            "\"vacuum_inv_errors\":%u,\"wake_errors\":%u,\"rewind_errors\":%u,"
            "\"n5_errors\":%u,\"n5_leaked_slots\":%u,\"n5_freelist_fragments\":%u,"
+           "\"focus_errors\":%u,\"header_seal_errors\":%u,\"sensitive_guard_errors\":%u,"
            "\"sleep_pct\":%.1f,"
            "\"tamper_node\":\"%u/%u\",\"tamper_cell\":\"%u/%u\",\"tamper_seal\":\"%u/%u\","
+           "\"tamper_header\":\"%u/%u\",\"tamper_guard\":\"%u/%u\","
            "\"selftest_hash\":\"0x%08x\"}\n",
            (rc == 0 && rep.passed) ? "PASS" : "FAIL",
            rep.n_nodes,
@@ -2499,10 +3122,13 @@ static int run_verify_cmd(uint32_t n_nodes, uint64_t seed) {
            rep.hilbert_errors, rep.zeckendorf_errors, rep.parity_errors,
            rep.vacuum_inv_errors, rep.wake_errors, rep.rewind_errors,
            rep.n5_errors, rep.n5_leaked_slots, rep.n5_freelist_fragments,
+           rep.focus_errors, rep.header_seal_errors, rep.sensitive_guard_errors,
            (double)rep.sleep_permille / 10.0,
            rep.tamper_node_detected, rep.tamper_node_tested,
            rep.tamper_cell_detected, rep.tamper_cell_tested,
            rep.tamper_seal_detected, rep.tamper_seal_tested,
+           rep.tamper_header_detected, rep.tamper_header_tested,
+           rep.tamper_guard_detected, rep.tamper_guard_tested,
            rep.selftest_hash);
     free(arena);
     return (rc == 0 && rep.passed) ? 0 : 1;

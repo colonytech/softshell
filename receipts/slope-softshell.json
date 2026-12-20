@@ -1,0 +1,57 @@
+{
+  "schema": "colony.four_ledger_slope_receipt.v1",
+  "passed": true,
+  "thresholds": {
+    "max_ratio": 1.15,
+    "min_scale_span": 100.0,
+    "max_js_heap_delta_bytes": 65536,
+    "max_host_js_ms": 2.0,
+    "max_layer2_reads": 12
+  },
+  "ratios": {
+    "logical_scale_span": 1000.0,
+    "wasm_arena_bytes_ratio": 1.0,
+    "js_heap_delta_ratio": 1.0,
+    "host_transfer_bytes_ratio": 1.0,
+    "webgl_upload_bytes_ratio": 1.0,
+    "host_js_ms_ratio": 1.0,
+    "native_step_ms_p50_ratio": 0.9936
+  },
+  "low": {
+    "logical_scale": 100,
+    "rewind_abs_err": 0,
+    "leaked_slots": 0,
+    "tamper_probes": 256,
+    "tamper_rejected": 256,
+    "wasm_arena_bytes": 15137920,
+    "js_heap_delta_bytes": 12200,
+    "storage_write_bytes_per_step": 0,
+    "external_disk_bytes_delta": 0,
+    "host_transfer_bytes_per_frame": 192,
+    "webgl_upload_bytes_per_frame": 64,
+    "max_layer2_reads_per_pixel": 1,
+    "idle_wake_frames": 0,
+    "idle_upload_bytes": 0,
+    "host_js_ms_per_frame": 0.024966,
+    "native_step_ms_p50": 0.024966
+  },
+  "high": {
+    "logical_scale": 100000,
+    "rewind_abs_err": 0,
+    "leaked_slots": 0,
+    "tamper_probes": 256,
+    "tamper_rejected": 256,
+    "wasm_arena_bytes": 15137920,
+    "js_heap_delta_bytes": 12200,
+    "storage_write_bytes_per_step": 0,
+    "external_disk_bytes_delta": 0,
+    "host_transfer_bytes_per_frame": 192,
+    "webgl_upload_bytes_per_frame": 64,
+    "max_layer2_reads_per_pixel": 1,
+    "idle_wake_frames": 0,
+    "idle_upload_bytes": 0,
+    "host_js_ms_per_frame": 0.024806,
+    "native_step_ms_p50": 0.024806
+  },
+  "violations": []
+}

@@ -1,0 +1,63 @@
+{
+  "schema": "colony.architecture_lock.v1",
+  "repo": "colonytech/softshell",
+  "enforce_cavity_confinement": true,
+  "enforce_affirmative_language": true,
+  "lean_spec": {
+    "require_lean_first": true,
+    "toolchain": "leanprover/lean4:v4.35.0",
+    "root": "proofs/lean",
+    "required_files": [
+      "reverse_uno.lean",
+      "jolt_spec.lean",
+      "cavity_core.lean",
+      "softshell_focus.lean"
+    ],
+    "required_theorems": [
+      "capped_impl_violates_full_domain",
+      "host_only_renderer_violates_faithfulness",
+      "fallback_runtime_violates_strip_ablation",
+      "pass_h_involution_exact",
+      "n3a_of_fin_to_fin",
+      "imp9_single_bit_tamper_refused",
+      "list_tail_undo_not_injective",
+      "overwrite_store_not_injective",
+      "decoupled_generation_breaks_confinement",
+      "merkle_match_keeps_n3a_sleep",
+      "header_drift_refused",
+      "sensitive_guard_bounded_64",
+      "softshell_focus_cavity_transition"
+    ],
+    "allowed_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  "min_zero_import_wasm": 1,
+  "mandatory_native_symbols": [
+    "ss_arena_bytes",
+    "ss_init",
+    "ss_mount_node",
+    "ss_commit",
+    "ss_settle",
+    "ss_rewind",
+    "ss_n5_begin",
+    "ss_seal_audit",
+    "ss_subtree_digest",
+    "ss_focus_compile",
+    "ss_focus_verify",
+    "ss_focus_verify_subtree",
+    "softshell_header_seal",
+    "softshell_header_verify",
+    "softshell_sensitive_guard_acquire",
+    "softshell_sensitive_guard_release",
+    "softshell_sensitive_guard_active"
+  ],
+  "forbidden_patterns": [
+    "\\bforce(?:Js)?Fallback\\b",
+    "\\bMath\\.min\\s*\\(\\s*100_?000n?\\b",
+    "\\bnew\\s+(?:CompressionStream|DecompressionStream)\\s*\\(",
+    "\\bindexedDB\\.open\\b"
+  ]
+}

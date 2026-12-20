@@ -16,10 +16,13 @@
     "softshell": "./bin/softshell.mjs"
   },
   "files": [
+    "architecture-lock.json",
     "assets",
     "bin/softshell.mjs",
     "docs",
     "examples",
+    "proofs",
+    "receipts",
     "src",
     "tests",
     "wasm/softshell.wasm",
@@ -39,6 +42,6 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/colonytech/softshell.git"
+    "url": "https://git.colony.technology/softshell.git"
   }
 }

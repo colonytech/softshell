@@ -90,7 +90,14 @@ extern "C" {
 #define SS_FRAME_REWOUND      0x04u
 
 /* Oracle magic */
-#define SS_ORACLE_MAGIC       UINT32_C(0x4F4D5748) /* "HWMO"                                      */
+#define SS_ORACLE_MAGIC          UINT32_C(0x4F4D5748) /* "HWMO"                                   */
+
+/* Merkle-focus, anti-bitdrift UI header seal, and sensitive-UI guard constants */
+#define SS_FOCUS_MAX_SLOTS       64u
+#define SS_SENSITIVE_MAX_OWNERS  64u
+#define SS_HEADER_SEAL_MAGIC     UINT32_C(0x53485353) /* "SSHS"                                   */
+#define SS_HDR_SEAL_ACTIVE       0x01u
+#define SS_SENSITIVE_GUARD_MAGIC UINT32_C(0x47535353) /* "SSSG"                                   */
 
 /* ── Binary Pass H & IMP-9 Structures ─────────────────────────────────────────────────────────── */
 
@@ -160,6 +167,37 @@ typedef struct {
     uint32_t header[16];           /*  64 B: four 16 B Pass H normal-shell carriers           */
     SoftshellOracle160 frame;      /* 160 B: HWM1-ORACLE frame                                */
 } SoftshellSeal224;
+
+/* Bounded compiled-focus handle (32 B, zero dynamic allocation). */
+typedef struct {
+    uint32_t root_node_id;         /*   0  subtree root node id                               */
+    uint32_t active;               /*   4  1 when compiled & bound, 0 when empty              */
+    uint64_t expected_digest;      /*   8  pinned 64-bit domain-merkle subtree digest         */
+    uint64_t policy_digest;        /*  16  pinned header/policy digest (0 = unbound)          */
+    uint64_t compiled_epoch;       /*  24  commit epoch when handle was compiled              */
+} SoftshellFocusHandle;
+
+/* SHA-bit anti-bitdrift UI header seal resident in bounded slab (160 B, zero padding). */
+typedef struct {
+    uint32_t magic;                      /*   0  "SSHS" = 0x53485353                          */
+    uint32_t flags;                      /*   4  bit 0 = SS_HDR_SEAL_ACTIVE                   */
+    uint64_t sealed_epoch;               /*   8  commit epoch when header was pinned          */
+    uint8_t  rule_lock_sha256[32];       /*  16  immutable rule-lock SHA-256                  */
+    uint8_t  original_intent_sha256[32]; /*  48  immutable original-intent SHA-256            */
+    uint8_t  continuity_sha256[32];      /*  80  pinned continuity SHA-256                    */
+    uint8_t  seal_sha256[32];            /* 112  SHA-256 binding digests, metadata, and key   */
+    uint32_t pass_h_carrier[4];          /* 144  16 B Pass H normal-shell CRC-17 carrier      */
+} SoftshellHeaderSeal;
+
+/* Bounded <=64-owner sensitive-UI capture interlock guard in resident slab (48 B, zero padding). */
+typedef struct {
+    uint64_t owner_mask;           /*   0  64-bit owner occupancy mask (<= 64 owners)         */
+    uint64_t generation;           /*   8  monotonic capture-interlock generation             */
+    uint32_t active_count;         /*  16  popcount(owner_mask) in [0..64]                    */
+    uint32_t magic;                /*  20  "SSSG" = 0x47535353                                */
+    uint64_t tag_hi;               /*  24  upper 64 bits of SipHash-2-4-128 integrity MAC     */
+    uint32_t pass_h_carrier[4];    /*  32  16 B Pass H normal-shell CRC-17 carrier (tag_lo)   */
+} SoftshellSensitiveGuard;
 
 /* ── Configuration, Views, Ledgers, and Selftest Report ───────────────────────────────────────── */
 
@@ -244,6 +282,17 @@ typedef struct {
     uint64_t n5_rollbacks;
     uint64_t seal_commits;
     uint64_t parity_failures;
+    /* Ledger 5 (appended): merkle-focus, anti-bitdrift header seal & sensitive-ui guard */
+    uint64_t focus_hits;
+    uint64_t focus_misses;
+    uint64_t focus_subtrees_skipped;
+    uint64_t header_sealed;
+    uint64_t header_verifies;
+    uint64_t header_drift_refusals;
+    uint64_t sensitive_guard_active_owners;
+    uint64_t sensitive_guard_acquires;
+    uint64_t sensitive_guard_releases;
+    uint64_t sensitive_guard_generation;
 } SsStats;
 
 typedef struct {
@@ -268,6 +317,14 @@ typedef struct {
     uint32_t sleep_permille;
     uint32_t pad;
     uint64_t resident_slab_bytes;
+    uint32_t focus_errors;
+    uint32_t header_seal_errors;
+    uint32_t sensitive_guard_errors;
+    uint32_t tamper_header_detected;
+    uint32_t tamper_header_tested;
+    uint32_t tamper_guard_detected;
+    uint32_t tamper_guard_tested;
+    uint32_t pad2;
 } SsSelftestReport;
 
 /* ── Lifecycle & Arena ────────────────────────────────────────────────────────────────────────── */
@@ -330,6 +387,43 @@ SS_API uint32_t ss_parity_scan(void);
 SS_API uint32_t *ss_node_words(void);
 SS_API uint32_t *ss_cell_words(void);
 SS_API uint32_t *ss_seal_words(void);
+
+/* ── Domain-Merkle + Compiled-Focus O(1) Subtree Invalidation ─────────────────────────────────── */
+
+SS_API uint64_t ss_subtree_digest(uint32_t node_id);
+SS_API int32_t  ss_focus_compile(uint32_t root_node_id, uint64_t policy_digest,
+                                 SoftshellFocusHandle *out);
+SS_API int32_t  ss_focus_verify(const SoftshellFocusHandle *handle);
+SS_API int32_t  ss_focus_verify_subtree(uint32_t root_node_id, uint64_t expected_digest);
+SS_API int32_t  ss_focus_bind_slot(uint32_t slot, uint32_t root_node_id, uint64_t policy_digest);
+SS_API int32_t  ss_focus_verify_slot(uint32_t slot);
+SS_API int32_t  ss_focus_evict_slot(uint32_t slot);
+SS_API const SoftshellFocusHandle *ss_focus_slot_view(uint32_t slot);
+
+/* ── SHA-Bit Anti-Bitdrift UI Header Seal (Fail-Closed) ───────────────────────────────────────── */
+
+SS_API int32_t  softshell_header_seal(const uint8_t rule_lock_sha256[32],
+                                      const uint8_t original_intent_sha256[32],
+                                      const uint8_t continuity_sha256[32]);
+SS_API int32_t  softshell_header_verify(const uint8_t rule_lock_sha256[32],
+                                        const uint8_t original_intent_sha256[32],
+                                        const uint8_t continuity_sha256[32]);
+SS_API int32_t  ss_commit_with_header(const uint8_t rule_lock_sha256[32],
+                                      const uint8_t original_intent_sha256[32],
+                                      const uint8_t continuity_sha256[32]);
+SS_API const SoftshellHeaderSeal *ss_header_seal_view(void);
+SS_API uint32_t *ss_header_seal_words(void);
+
+/* ── Bounded <=64-Owner Sensitive-UI Capture Interlock Guard ──────────────────────────────────── */
+
+SS_API int32_t  softshell_sensitive_guard_acquire(uint32_t owner_id);
+SS_API int32_t  softshell_sensitive_guard_release(uint32_t owner_id);
+SS_API int32_t  softshell_sensitive_guard_active(void);
+SS_API uint64_t softshell_sensitive_guard_mask(void);
+SS_API uint32_t softshell_sensitive_guard_count(void);
+SS_API uint64_t softshell_sensitive_guard_generation(void);
+SS_API const SoftshellSensitiveGuard *ss_sensitive_guard_view(void);
+SS_API uint32_t *ss_sensitive_guard_words(void);
 
 /* ── Pure Primitives & Bit-Exact Selftest ─────────────────────────────────────────────────────── */
 

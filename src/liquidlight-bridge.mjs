@@ -47,6 +47,14 @@ export class LiquidLightBridge {
   get apertureCount() { return this.#apertures.size; }
   get pendingOpportunity() { return this.#opportunityPending; }
 
+  /** Fail-closed capture interlock check against the bound softshell sensitive-UI guard. */
+  isCaptureBlocked(softshellCore) {
+    if (!softshellCore?.ready || typeof softshellCore.sensitiveGuardActive !== 'function') {
+      return true;
+    }
+    return softshellCore.sensitiveGuardActive();
+  }
+
   /** Registers or updates a component's device-pixel optical aperture on the softshell core. */
   registerAperture(softshellCore, nodeId, rect = {}) {
     const x = Math.max(0, (rect.x ?? 0) | 0);

@@ -1,0 +1,14 @@
+{
+  "schema": "colony.strip_gate.ablation.v1",
+  "timestamp_utc": "2026-12-20T20:10:54Z",
+  "cwd": "/Volumes/colonytech/Working/chambers/yolo-fleet-20261220/gg-softshell/work/softshell",
+  "native_cmd": "node bin/softshell.mjs verify --backend wasm",
+  "native_rc": 0,
+  "native_stdout_tail": "{\"status\":\"PASS\",\"backend\":\"wasm32-simd128\",\"passed\":true,\"n_nodes\":256,\"hilbert_errors\":0,\"zeckendorf_errors\":0,\"parity_errors\":0,\"vacuum_inv_errors\":0,\"wake_errors\":0,\"rewind_errors\":0,\"n5_errors\":0,\"n5_leaked_slots\":0,\"n5_freelist_fragments\":1,\"focus_errors\":0,\"header_seal_errors\":0,\"sensitive_guard_errors\":0,\"tamper_node\":\"128/128\",\"tamper_cell\":\"256/256\",\"tamper_seal\":\"1792/1792\",\"tamper_header\":\"1280/1280\",\"tamper_guard\":\"384/384\",\"selftest_hash\":\"0x053eb843\",\"sleep_pct\":98,\"resident_slab_bytes\":269280,\"heap_alloc_hot_path\":0,\"external_disk_bytes\":0,\"wasm_imports\":0}\n",
+  "stripped_cmd": "TMPD=$(mktemp -d) && trap \"rm -rf $TMPD\" EXIT && cp -R src bin examples package.json \"$TMPD/\" && node \"$TMPD/bin/softshell.mjs\" verify --backend wasm",
+  "stripped_rc": 1,
+  "stripped_stderr_tail": "node:internal/modules/run_main:111\n    triggerUncaughtException(\n    ^\n\n[Error: ENOENT: no such file or directory, open '/private/var/folders/rk/tr3lcnk170l30s2vh2pz8v9c0000gn/T/tmp.9Mi0YxDvtV/wasm/softshell.wasm'] {\n  errno: -2,\n  code: 'ENOENT',\n  syscall: 'open',\n  path: '/private/var/folders/rk/tr3lcnk170l30s2vh2pz8v9c0000gn/T/tmp.9Mi0YxDvtV/wasm/softshell.wasm'\n}\n\nNode.js v26.15.0\n",
+  "stripped_failed_closed": true,
+  "passed": true,
+  "sha256": "8bb7dbcc1cb29dbc4cb045bf6ba005090ec55f2766cd4c550a9fd48ac04e38b4"
+}

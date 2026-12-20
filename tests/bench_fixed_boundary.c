@@ -149,6 +149,9 @@ static void run_primitives_and_selftest(SuiteSummary *sum, int parity_only) {
     record_check(sum, sizeof(SoftshellFrameHeader) == 128u, "sizeof(SoftshellFrameHeader) == 128", parity_only);
     record_check(sum, sizeof(SoftshellOracle160) == 160u, "sizeof(SoftshellOracle160) == 160", parity_only);
     record_check(sum, sizeof(SoftshellSeal224) == 224u, "sizeof(SoftshellSeal224) == 224", parity_only);
+    record_check(sum, sizeof(SoftshellFocusHandle) == 32u, "sizeof(SoftshellFocusHandle) == 32", parity_only);
+    record_check(sum, sizeof(SoftshellHeaderSeal) == 160u, "sizeof(SoftshellHeaderSeal) == 160", parity_only);
+    record_check(sum, sizeof(SoftshellSensitiveGuard) == 48u, "sizeof(SoftshellSensitiveGuard) == 48", parity_only);
 
     uint32_t h_err = 0;
     uint32_t h_cnt = 0;
@@ -214,8 +217,11 @@ static void run_primitives_and_selftest(SuiteSummary *sum, int parity_only) {
         sum,
         st_rc == 0 && rep.passed == 1u && rep.hilbert_errors == 0u && rep.zeckendorf_errors == 0u &&
             rep.parity_errors == 0u && rep.vacuum_inv_errors == 0u && rep.wake_errors == 0u &&
-            rep.rewind_errors == 0u && rep.n5_errors == 0u && rep.n5_leaked_slots == 0u,
-        "ss_selftest deterministic core verification",
+            rep.rewind_errors == 0u && rep.n5_errors == 0u && rep.n5_leaked_slots == 0u &&
+            rep.focus_errors == 0u && rep.header_seal_errors == 0u && rep.sensitive_guard_errors == 0u &&
+            rep.tamper_header_detected == rep.tamper_header_tested &&
+            rep.tamper_guard_detected == rep.tamper_guard_tested,
+        "ss_selftest deterministic core verification (including merkle-focus, header-seal, sensitive-guard)",
         parity_only
     );
     printf("TRANSCRIPT selftest_hash=0x%08" PRIx32 " resident_slab_bytes=%" PRIu64 " sleep_permille=%" PRIu32 "\n",

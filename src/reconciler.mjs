@@ -44,6 +44,8 @@ export const CELL_REGIME = Object.freeze({
 });
 
 export const NO_PARENT = 0xFFFFFFFF;
+export const FOCUS_MAX_SLOTS = 64;
+export const SENSITIVE_MAX_OWNERS = 64;
 export const Fragment = Symbol.for('softshell.fragment');
 
 const WASM_PAGE = 65536;
@@ -184,8 +186,8 @@ export class SoftshellWasmCore {
     this.module = module;
     const base = (this.#x.__heap_base.value + 15) & ~15;
     this.#cfgPtr = base;          // 64 B config slot
-    this.#scratchPtr = base + 64; // 256 B scratch (views, selftest report, small buffers)
-    this.#arenaPtr = base + 320;  // 16-byte aligned fixed-boundary slab arena
+    this.#scratchPtr = base + 64; // 384 B scratch (views, 32 B digests, focus handle, selftest report)
+    this.#arenaPtr = base + 448;  // 16-byte aligned fixed-boundary slab arena
   }
 
   get exports() { return this.#x; }
@@ -244,9 +246,12 @@ export class SoftshellWasmCore {
   }
 
   setState(nodeId, stateVal, stateHash, n3aMode = N3A.DELTA_COMMIT) {
+    const val64 = (typeof stateVal === 'bigint' && stateVal >= 0n && stateVal <= 0xFFFFFFFFFFFFFFFFn)
+      ? stateVal
+      : BigInt.asUintN(64, BigInt(stateVal));
     return this.#x.ss_set_state(
       nodeId >>> 0,
-      BigInt.asUintN(64, BigInt(stateVal)),
+      val64,
       stateHash & 0xFFFF,
       n3aMode & 3
     );
@@ -380,6 +385,201 @@ export class SoftshellWasmCore {
   nodeWords() { return new Uint32Array(this.#memory.buffer, this.#x.ss_node_words(), this.maxNodes * 4); }
   cellWords() { return new Uint32Array(this.#memory.buffer, this.#x.ss_cell_words(), this.maxNodes * 8); }
   sealWords() { return new Uint32Array(this.#memory.buffer, this.#x.ss_seal_words(), 56); }
+  headerSealWords() { return new Uint32Array(this.#memory.buffer, this.#x.ss_header_seal_words(), 40); }
+  sensitiveGuardWords() { return new Uint32Array(this.#memory.buffer, this.#x.ss_sensitive_guard_words(), 12); }
+
+  #decodeDigest32(input) {
+    if (input instanceof Uint8Array) {
+      if (input.byteLength !== 32) {
+        throw new Error(`softshell: sha256 digest must be 32 bytes (got ${input.byteLength})`);
+      }
+      return input;
+    }
+    if (typeof input === 'string') {
+      const hex = input.startsWith('0x') ? input.slice(2) : input;
+      if (hex.length !== 64 || !/^[0-9a-fA-F]{64}$/.test(hex)) {
+        throw new Error('softshell: sha256 hex digest must be 64 hex chars');
+      }
+      const out = new Uint8Array(32);
+      for (let i = 0; i < 32; i++) {
+        out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+      }
+      return out;
+    }
+    throw new Error('softshell: expected 32-byte Uint8Array or 64-char hex digest');
+  }
+
+  #readFocusHandleAt(p) {
+    const dv = new DataView(this.#memory.buffer);
+    return {
+      rootNodeId: dv.getUint32(p + 0, true),
+      active: dv.getUint32(p + 4, true) === 1,
+      expectedDigest: dv.getBigUint64(p + 8, true),
+      policyDigest: dv.getBigUint64(p + 16, true),
+      compiledEpoch: Number(dv.getBigUint64(p + 24, true)),
+    };
+  }
+
+  #writeFocusHandleAt(p, handle) {
+    const dv = new DataView(this.#memory.buffer);
+    dv.setUint32(p + 0, (handle?.rootNodeId ?? 0) >>> 0, true);
+    dv.setUint32(p + 4, handle?.active ? 1 : 0, true);
+    dv.setBigUint64(p + 8, BigInt.asUintN(64, BigInt(handle?.expectedDigest ?? 0n)), true);
+    dv.setBigUint64(p + 16, BigInt.asUintN(64, BigInt(handle?.policyDigest ?? 0n)), true);
+    dv.setBigUint64(p + 24, BigInt.asUintN(64, BigInt(handle?.compiledEpoch ?? 0)), true);
+  }
+
+  sha256(input) {
+    const bytes = typeof input === 'string'
+      ? new TextEncoder().encode(input)
+      : (input instanceof Uint8Array ? input : new Uint8Array(input));
+    if (bytes.byteLength <= 320) {
+      const msgPtr = this.#scratchPtr;
+      const outPtr = this.#scratchPtr + 320;
+      new Uint8Array(this.#memory.buffer, msgPtr, bytes.byteLength).set(bytes);
+      this.#x.ss_sha256(msgPtr, bytes.byteLength >>> 0, outPtr);
+      return new Uint8Array(this.#memory.buffer.slice(outPtr, outPtr + 32));
+    }
+    const needBase = (this.#arenaPtr + this.#arenaBytes + 15) & ~15;
+    this.#ensure(needBase + bytes.byteLength + 32);
+    const outPtr = needBase + bytes.byteLength;
+    new Uint8Array(this.#memory.buffer, needBase, bytes.byteLength).set(bytes);
+    this.#x.ss_sha256(needBase, bytes.byteLength >>> 0, outPtr);
+    return new Uint8Array(this.#memory.buffer.slice(outPtr, outPtr + 32));
+  }
+
+  // ── Domain-Merkle + Compiled-Focus O(1) Subtree Invalidation ──
+
+  subtreeDigest(nodeId) {
+    return BigInt.asUintN(64, this.#x.ss_subtree_digest(nodeId >>> 0));
+  }
+
+  focusCompile(rootNodeId, policyDigest = 0n) {
+    const rc = this.#x.ss_focus_compile(
+      rootNodeId >>> 0,
+      BigInt.asUintN(64, BigInt(policyDigest)),
+      this.#scratchPtr
+    );
+    if (rc !== 0) return null;
+    return this.#readFocusHandleAt(this.#scratchPtr);
+  }
+
+  focusVerify(handle) {
+    if (!handle) return false;
+    this.#writeFocusHandleAt(this.#scratchPtr, handle);
+    return this.#x.ss_focus_verify(this.#scratchPtr) === 1;
+  }
+
+  focusVerifySubtree(rootNodeId, expectedDigest) {
+    return this.#x.ss_focus_verify_subtree(
+      rootNodeId >>> 0,
+      BigInt.asUintN(64, BigInt(expectedDigest))
+    ) === 1;
+  }
+
+  focusBindSlot(slot, rootNodeId, policyDigest = 0n) {
+    return this.#x.ss_focus_bind_slot(
+      slot >>> 0,
+      rootNodeId >>> 0,
+      BigInt.asUintN(64, BigInt(policyDigest))
+    );
+  }
+
+  focusVerifySlot(slot) {
+    return this.#x.ss_focus_verify_slot(slot >>> 0) === 1;
+  }
+
+  focusEvictSlot(slot) {
+    return this.#x.ss_focus_evict_slot(slot >>> 0);
+  }
+
+  focusSlotView(slot) {
+    const ptr = this.#x.ss_focus_slot_view(slot >>> 0);
+    if (!ptr) return null;
+    return this.#readFocusHandleAt(ptr);
+  }
+
+  // ── SHA-Bit Anti-Bitdrift UI Header Seal (Fail-Closed) ──
+
+  headerSeal(ruleLock, originalIntent, continuity) {
+    const r = this.#decodeDigest32(ruleLock);
+    const i = this.#decodeDigest32(originalIntent);
+    const c = this.#decodeDigest32(continuity);
+    const p0 = this.#scratchPtr;
+    const p1 = this.#scratchPtr + 32;
+    const p2 = this.#scratchPtr + 64;
+    const mem = new Uint8Array(this.#memory.buffer);
+    mem.set(r, p0);
+    mem.set(i, p1);
+    mem.set(c, p2);
+    return this.#x.softshell_header_seal(p0, p1, p2);
+  }
+
+  headerVerify(ruleLock = null, originalIntent = null, continuity = null) {
+    if (ruleLock == null && originalIntent == null && continuity == null) {
+      return this.#x.softshell_header_verify(0, 0, 0) === 1;
+    }
+    if (ruleLock == null || originalIntent == null || continuity == null) {
+      return this.#x.softshell_header_verify(ruleLock ? this.#scratchPtr : 0, 0, 0) === 1;
+    }
+    const r = this.#decodeDigest32(ruleLock);
+    const i = this.#decodeDigest32(originalIntent);
+    const c = this.#decodeDigest32(continuity);
+    const p0 = this.#scratchPtr;
+    const p1 = this.#scratchPtr + 32;
+    const p2 = this.#scratchPtr + 64;
+    const mem = new Uint8Array(this.#memory.buffer);
+    mem.set(r, p0);
+    mem.set(i, p1);
+    mem.set(c, p2);
+    return this.#x.softshell_header_verify(p0, p1, p2) === 1;
+  }
+
+  commitWithHeader(ruleLock, originalIntent, continuity) {
+    const r = this.#decodeDigest32(ruleLock);
+    const i = this.#decodeDigest32(originalIntent);
+    const c = this.#decodeDigest32(continuity);
+    const p0 = this.#scratchPtr;
+    const p1 = this.#scratchPtr + 32;
+    const p2 = this.#scratchPtr + 64;
+    const mem = new Uint8Array(this.#memory.buffer);
+    mem.set(r, p0);
+    mem.set(i, p1);
+    mem.set(c, p2);
+    return this.#x.ss_commit_with_header(p0, p1, p2);
+  }
+
+  headerSealDigest() {
+    const ptr = this.#x.ss_header_seal_view();
+    if (!ptr) return null;
+    return new Uint8Array(this.#memory.buffer.slice(ptr + 112, ptr + 144));
+  }
+
+  // ── Bounded <=64-Owner Sensitive-UI Capture Interlock Guard ──
+
+  sensitiveGuardAcquire(ownerId) {
+    return this.#x.softshell_sensitive_guard_acquire(ownerId >>> 0);
+  }
+
+  sensitiveGuardRelease(ownerId) {
+    return this.#x.softshell_sensitive_guard_release(ownerId >>> 0);
+  }
+
+  sensitiveGuardActive() {
+    return this.#x.softshell_sensitive_guard_active() === 1;
+  }
+
+  sensitiveGuardMask() {
+    return BigInt.asUintN(64, this.#x.softshell_sensitive_guard_mask());
+  }
+
+  sensitiveGuardCount() {
+    return this.#x.softshell_sensitive_guard_count() >>> 0;
+  }
+
+  sensitiveGuardGeneration() {
+    return BigInt.asUintN(64, this.#x.softshell_sensitive_guard_generation());
+  }
 
   frameHeader() {
     const p = this.#x.ss_frame_header();
@@ -455,6 +655,16 @@ export class SoftshellWasmCore {
       n5Rollbacks: u(51),
       sealCommits: u(52),
       parityFailures: u(53),
+      focusHits: u(54),
+      focusMisses: u(55),
+      focusSubtreesSkipped: u(56),
+      headerSealed: u(57),
+      headerVerifies: u(58),
+      headerDriftRefusals: u(59),
+      sensitiveGuardActiveOwners: u(60),
+      sensitiveGuardAcquires: u(61),
+      sensitiveGuardReleases: u(62),
+      sensitiveGuardGeneration: u(63),
     };
   }
 
@@ -485,9 +695,14 @@ export class SoftshellWasmCore {
       n5_errors: dv.getUint32(p + 32, true),
       n5_leaked_slots: dv.getUint32(p + 36, true),
       n5_freelist_fragments: dv.getUint32(p + 40, true),
+      focus_errors: dv.getUint32(p + 88, true),
+      header_seal_errors: dv.getUint32(p + 92, true),
+      sensitive_guard_errors: dv.getUint32(p + 96, true),
       tamper_node: `${dv.getUint32(p + 44, true)}/${dv.getUint32(p + 48, true)}`,
       tamper_cell: `${dv.getUint32(p + 52, true)}/${dv.getUint32(p + 56, true)}`,
       tamper_seal: `${dv.getUint32(p + 60, true)}/${dv.getUint32(p + 64, true)}`,
+      tamper_header: `${dv.getUint32(p + 100, true)}/${dv.getUint32(p + 104, true)}`,
+      tamper_guard: `${dv.getUint32(p + 108, true)}/${dv.getUint32(p + 112, true)}`,
       selftest_hash: '0x' + hash.toString(16).padStart(8, '0'),
       sleep_pct: Number((sleepPermille / 10).toFixed(1)),
       resident_slab_bytes: Number(dv.getBigUint64(p + 80, true)),
@@ -713,6 +928,7 @@ export function createReconciler({ core, host = null, container = null, bridge =
     commits: 0,
     componentRenders: 0,
     sleepingSubtreesSkipped: 0,
+    merkleFocusSkips: 0,
     rewinds: 0,
     n5Commits: 0,
     n5Rollbacks: 0,
@@ -858,6 +1074,7 @@ export function createReconciler({ core, host = null, container = null, bridge =
       hooks: [],
       renderCount: 0,
       unmounted: false,
+      focusDigest: 0n,
       subscriptions: [],
     };
     fiberByNodeId.set(nodeId, fiber);
@@ -994,15 +1211,26 @@ export function createReconciler({ core, host = null, container = null, bridge =
         continue;
       }
 
-      // Component fiber: STRICT N3a=0 SLEEP CHECK!
-      // If props are shallow-equal AND this component was not woken by N3a, SKIP COMPLETELY!
+      // Component fiber: STRICT N3a=0 SLEEP + O(1) MERKLE-FOCUS CHECK!
+      // If props are shallow-equal AND this component was not woken by N3a AND its O(1)
+      // domain-merkle subtree digest matches (when compiled), SKIP COMPLETELY!
       const isWoken = wokenIds.has(oldF.nodeId) || dirtyFibers.has(oldF);
       const propsEqual = shallowPropsEqual(oldF.props, newV.props ?? {});
       if (!isWoken && propsEqual) {
-        // N3a = 0 SLEEP: 0 hook evaluations, 0 child visits, 0 DOM mutations!
-        telemetry.sleepingSubtreesSkipped++;
-        nextFibers.push(oldF);
-        continue;
+        if (oldF.focusDigest !== 0n) {
+          if (core.focusVerifySubtree(oldF.nodeId, oldF.focusDigest)) {
+            telemetry.sleepingSubtreesSkipped++;
+            telemetry.merkleFocusSkips++;
+            nextFibers.push(oldF);
+            continue;
+          }
+          // Subtree digest drifted beneath this sleeping component (miss-closed -> reconcile)
+        } else {
+          // N3a = 0 SLEEP: 0 hook evaluations, 0 child visits, 0 DOM mutations!
+          telemetry.sleepingSubtreesSkipped++;
+          nextFibers.push(oldF);
+          continue;
+        }
       }
 
       oldF.props = newV.props ?? {};
@@ -1013,6 +1241,7 @@ export function createReconciler({ core, host = null, container = null, bridge =
       dirtyFibers.delete(oldF);
       const rendered = runComponent(oldF, 0);
       reconcileChildren(oldF, normalizeChildren(rendered), hostParent, wokenIds, syncWasm);
+      oldF.focusDigest = 0n;
       nextFibers.push(oldF);
     }
 
@@ -1139,6 +1368,11 @@ export function createReconciler({ core, host = null, container = null, bridge =
       core.commit();
       core.settle();
       core.anchor();
+      for (const f of fiberByNodeId.values()) {
+        if (f.kind === NODE_KIND.COMPONENT && !f.unmounted) {
+          f.focusDigest = core.subtreeDigest(f.nodeId);
+        }
+      }
       historyFrames.length = 0;
       telemetry.commits++;
       runEffects();
@@ -1288,6 +1522,36 @@ export function createReconciler({ core, host = null, container = null, bridge =
         if (f.type === fn && !f.unmounted) return f;
       }
       return null;
+    },
+
+    focus: {
+      digest(nodeId) { return core.subtreeDigest(nodeId); },
+      compile(nodeId, policyDigest = 0n) { return core.focusCompile(nodeId, policyDigest); },
+      verify(handle) { return core.focusVerify(handle); },
+      verifySubtree(nodeId, expectedDigest) { return core.focusVerifySubtree(nodeId, expectedDigest); },
+      bindSlot(slot, nodeId, policyDigest = 0n) { return core.focusBindSlot(slot, nodeId, policyDigest); },
+      verifySlot(slot) { return core.focusVerifySlot(slot); },
+      evictSlot(slot) { return core.focusEvictSlot(slot); },
+    },
+
+    header: {
+      seal(ruleLock, originalIntent, continuity) { return core.headerSeal(ruleLock, originalIntent, continuity); },
+      verify(ruleLock = null, originalIntent = null, continuity = null) {
+        return core.headerVerify(ruleLock, originalIntent, continuity);
+      },
+      commitWithHeader(ruleLock, originalIntent, continuity) {
+        return core.commitWithHeader(ruleLock, originalIntent, continuity);
+      },
+      digest() { return core.headerSealDigest(); },
+    },
+
+    sensitiveGuard: {
+      acquire(ownerId) { return core.sensitiveGuardAcquire(ownerId); },
+      release(ownerId) { return core.sensitiveGuardRelease(ownerId); },
+      active() { return core.sensitiveGuardActive(); },
+      mask() { return core.sensitiveGuardMask(); },
+      count() { return core.sensitiveGuardCount(); },
+      generation() { return core.sensitiveGuardGeneration(); },
     },
 
     sealAudit() { return core.sealAudit(); },

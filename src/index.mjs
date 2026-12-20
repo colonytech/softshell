@@ -4,17 +4,21 @@
 //   Declarative VDOM & rendering: h, createElement, Fragment, mount, mountSync, createShell,
 //                                 loadSoftshellCore, renderToString
 //   Reactive hooks:               useState, useMemo, useEffect, useRef,
-//                                 useSoftspace, useLiquidLight, useRewind, useN5Branch
+//                                 useSoftspace, useLiquidLight, useRewind, useN5Branch,
+//                                 useCompiledFocus, useHeaderSeal, useSensitiveGuard
 //   Core & bridges:               SoftshellWasmCore, createReconciler, createVirtualHost,
 //                                 createLiquidLightBridge, createSoftspacePort,
-//                                 SOFTSPACE_PROGRAMS, N3A, NODE_KIND, NODE_FLAGS, CELL_REGIME
+//                                 SOFTSPACE_PROGRAMS, N3A, NODE_KIND, NODE_FLAGS, CELL_REGIME,
+//                                 FOCUS_MAX_SLOTS, SENSITIVE_MAX_OWNERS
 
 import {
   CELL_REGIME,
+  FOCUS_MAX_SLOTS,
   Fragment,
   N3A,
   NODE_FLAGS,
   NODE_KIND,
+  SENSITIVE_MAX_OWNERS,
   SoftshellWasmCore,
   createReconciler,
   createVirtualHost,
@@ -26,11 +30,13 @@ import { SOFTSPACE_PROGRAMS, SoftspacePort, createSoftspacePort } from './softsp
 
 export {
   CELL_REGIME,
+  FOCUS_MAX_SLOTS,
   Fragment,
   LiquidLightBridge,
   N3A,
   NODE_FLAGS,
   NODE_KIND,
+  SENSITIVE_MAX_OWNERS,
   SOFTSPACE_PROGRAMS,
   SoftshellWasmCore,
   SoftspacePort,
@@ -286,6 +292,108 @@ export function useN5Branch() {
     renderPreview: (branchId) => ctx.reconciler.n5.renderPreview(branchId),
     commit: (branchId) => ctx.reconciler.n5.commit(branchId),
     rollback: (branchId) => ctx.reconciler.n5.rollback(branchId),
+  };
+}
+
+export function useCompiledFocus(policyDigest = 0n) {
+  if (SSR_ACTIVE) {
+    return {
+      nodeId: 0,
+      digest: () => 0n,
+      compile: () => null,
+      verify: () => false,
+      verifySubtree: () => false,
+      bindSlot: () => -1,
+      verifySlot: () => false,
+    };
+  }
+  const ctx = getActiveHookContext();
+  const nodeId = ctx.fiber.nodeId;
+  const core = ctx.core;
+  return {
+    nodeId,
+    digest: () => core.subtreeDigest(nodeId),
+    compile: (pd = policyDigest) => core.focusCompile(nodeId, pd),
+    verify: (handle) => core.focusVerify(handle),
+    verifySubtree: (expectedDigest) => core.focusVerifySubtree(nodeId, expectedDigest),
+    bindSlot: (slot, pd = policyDigest) => core.focusBindSlot(slot, nodeId, pd),
+    verifySlot: (slot) => core.focusVerifySlot(slot),
+  };
+}
+
+export function useHeaderSeal() {
+  if (SSR_ACTIVE) {
+    return {
+      seal: () => -1,
+      verify: () => false,
+      commitWithHeader: () => -1,
+      digest: () => null,
+    };
+  }
+  const ctx = getActiveHookContext();
+  const core = ctx.core;
+  return {
+    seal: (ruleLock, originalIntent, continuity) => core.headerSeal(ruleLock, originalIntent, continuity),
+    verify: (ruleLock = null, originalIntent = null, continuity = null) =>
+      core.headerVerify(ruleLock, originalIntent, continuity),
+    commitWithHeader: (ruleLock, originalIntent, continuity) =>
+      core.commitWithHeader(ruleLock, originalIntent, continuity),
+    digest: () => core.headerSealDigest(),
+  };
+}
+
+export function useSensitiveGuard(ownerId, enabled = true) {
+  if (SSR_ACTIVE) {
+    return {
+      ownerId,
+      active: () => Boolean(enabled),
+      count: () => (enabled ? 1 : 0),
+      mask: () => 0n,
+      generation: () => 0n,
+      acquire: () => -1,
+      release: () => -1,
+    };
+  }
+  const ctx = getActiveHookContext();
+  const idx = ctx.nextHookIndex();
+  const core = ctx.core;
+  const slot = ctx.getHookSlot(idx, () => {
+    const entry = { kind: 'sensitive_guard', ownerId, acquired: false };
+    ctx.fiber.subscriptions.push(() => {
+      if (entry.acquired) {
+        core.sensitiveGuardRelease(entry.ownerId);
+        entry.acquired = false;
+      }
+    });
+    return entry;
+  });
+
+  if (slot.ownerId !== ownerId) {
+    if (slot.acquired) {
+      core.sensitiveGuardRelease(slot.ownerId);
+      slot.acquired = false;
+    }
+    slot.ownerId = ownerId;
+  }
+  if (enabled && !slot.acquired) {
+    const rc = core.sensitiveGuardAcquire(ownerId);
+    if (rc < 0) {
+      throw new Error(`softshell: sensitive_ui_guard acquire refused for owner ${ownerId} (rc=${rc})`);
+    }
+    slot.acquired = true;
+  } else if (!enabled && slot.acquired) {
+    core.sensitiveGuardRelease(ownerId);
+    slot.acquired = false;
+  }
+
+  return {
+    ownerId,
+    active: () => core.sensitiveGuardActive(),
+    count: () => core.sensitiveGuardCount(),
+    mask: () => core.sensitiveGuardMask(),
+    generation: () => core.sensitiveGuardGeneration(),
+    acquire: (id = ownerId) => core.sensitiveGuardAcquire(id),
+    release: (id = ownerId) => core.sensitiveGuardRelease(id),
   };
 }
 

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO_URL="${SOFTSHELL_REPO:-https://github.com/colonytech/softshell.git}"
+REPO_URL="${SOFTSHELL_REPO:-https://git.colony.technology/softshell.git}"
 INSTALL_DIR="${SOFTSHELL_DIR:-$HOME/.local/share/softshell}"
 BIN_DIR="${SOFTSHELL_BIN_DIR:-$HOME/.local/bin}"
 
