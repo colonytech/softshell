@@ -19,9 +19,8 @@ cavities governed by local collision certificates and three-rule school dynamics
 4. structured generative law plus sparse `n2` boundary surprise reconstructs the
    exact state with zero storage overhead for deterministic interior dynamics,
    isolating genuine shannon information strictly to boundary deltas;
-5. both `jolt` (hosting any existing open-weight model) and `plato` (our own
-   developed innerface model) inhabit the exact same confined `unified_cavity`
-   law across an arbitrary pod cluster.
+5. `pulsar` unifies hosted open-weight models and our own native innerface
+   inside one confined `unified_cavity` law across an arbitrary pod cluster.
 -/
 
 namespace leanonme.kinetic_school
@@ -125,14 +124,14 @@ theorem predictable_trajectory_zero_surprise (generated : pass_h_carrier) :
   cases generated
   simp [boundary_surprise, pass_h_involution]
 
-/-- sovereign pod runtime identity: `jolt` hosts any existing open-weight model inside
-    the kinetic pod; `plato` is the native developed innerface model on the same law. -/
+/-- sovereign `pulsar` pod inhabitant: hosts any external open-weight checkpoint or
+    runs our native developed innerface on the exact same confined cavity law. -/
 inductive pod_inhabitant where
-  | jolt_hosted_model (checkpoint_id : Nat)
-  | plato_native_model (innerface_gen : Nat)
+  | pulsar_hosted_model (checkpoint_id : Nat)
+  | pulsar_native_model (innerface_gen : Nat)
   deriving DecidableEq, Repr
 
-/-- every kinetic pod transition for both `jolt` and `plato` inhabits `cavity_transition`. -/
+/-- every `pulsar` kinetic pod transition inhabits `cavity_transition`. -/
 def pod_cavity_transition (_who : pod_inhabitant) (dp dshell : pass_h_carrier)
     (dlight dphase : Int) : cavity_transition :=
   coupled_cavity_transition dp dshell dlight dphase 1

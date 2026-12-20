@@ -16,7 +16,7 @@ the folded taco-shell mark is derived from an analytic boundary-cut shell membra
 
 nested kinetic data structures with local collision certificates inside infinite dyadic `softerspace` charts replace static dense tensors and separate deterministic generative manifold law from sparse `n2` boundary shannon surprise. inside a pod cluster, school-of-fish unified movement lets one sovereign identity inhabit dynamically scaled cavities without an external wire, communicating internally over `highwayman` `grp1` geometric round points while language crosses strictly at the outer entrance encoder and exit document/tool decoder.
 
-`softshell` is that outer entrance/exit language boundary membrane and `n3a = 0` quiescent subtree shield around nested kinetic pods. quiescent subtrees carrying matching `domain_merkle` digests and valid local collision certificates hold `n3a = 0` (`merkle_match_keeps_n3a_sleep`, `valid_cert_zero_work`, `quiet_pod_total_work_zero`) with `0` traversals, `0` hook re-evaluations, `0` dom writes, and `0` optical writes, while active boundary transitions enter and exit through pinned `softshell_header_seal` digests and bounded `<= 64`-owner `sensitive_ui_guard` capture interlocks. `jolt` gives this nested kinetic pod architecture a universal host for any existing open-weight model, and `plato` is our own developed native innerface model built directly on the same verified cavity law (`pod_preserves_confinement`).
+`softshell` is that outer entrance/exit language boundary membrane and `n3a = 0` quiescent subtree shield around nested kinetic pods. quiescent subtrees carrying matching `domain_merkle` digests and valid local collision certificates hold `n3a = 0` (`merkle_match_keeps_n3a_sleep`, `valid_cert_zero_work`, `quiet_pod_total_work_zero`) with `0` traversals, `0` hook re-evaluations, `0` dom writes, and `0` optical writes, while active boundary transitions enter and exit through pinned `softshell_header_seal` digests and bounded `<= 64`-owner `sensitive_ui_guard` capture interlocks. unified `pulsar` (`v1.0.0`, doi `10.5281/zenodo.25465349`, `git.colony.technology/pulsar`, `github.com/aquariuslab/pulsar`) runs both hosted open-weight models (`pulsar_hosted_model`) and our native developed innerface (`pulsar_native_model`, grounded in `aquarius 2.2.2`, doi `10.5281/zenodo.25464866`) directly on the same verified cavity law (`pod_preserves_confinement`).
 
 ## quickstart
 
@@ -172,7 +172,7 @@ across a `1,000x` increase in mounted nodes (`100` to `100,000`), independent c1
 
 ## lineage
 
-part of the `colony.technology` and `aquarius` `softspace` stack (`draft-lmtlssss-softspace-04`, `aquarius` paper 2.2.0 `doi:10.5281/zenodo.24958314`, `leanonme`, and `liquidlight`).
+part of the `colony.technology` and `aquarius` `softspace` stack (`draft-lmtlssss-softspace-05` doi `10.5281/zenodo.25464671`, `aquarius` paper `2.2.2` doi `10.5281/zenodo.25464866`, `pulsar` `v1.0.0` doi `10.5281/zenodo.25465349`, `leanonme`, `highwayman`, and `liquidlight`).
 
 ## license
 
