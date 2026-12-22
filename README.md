@@ -10,7 +10,7 @@
 
 `softshell` replaces full-tree virtual-dom diffing with one statically bounded slab of `16`-byte pass h reactive node carriers (`SoftshellNode16`), paired `32`-byte state and layout cells (`SoftshellCell32`), inline 2-bit `n3a` wake trits, o(1) `domain_merkle` plus `compiled_focus` subtree invalidation, a `160`-byte sha-bit anti-bitdrift ui header seal (`softshell_header_seal` / `softshell_header_verify`), a `48`-byte bounded `<= 64`-owner `sensitive_ui_guard` capture interlock, reversible `n2` xor state history, isolated `n5` speculative branches, and a `224`-byte `imp-9` incremental vault seal. unchanged subtrees stay in `n3a = 0` (`sleep`) and verify unchanged in o(1) with `0` traversals, `0` hook re-evaluations, `0` dom mutations, and `0` optical writes while active components reconcile in o(dirty) time independent of total mounted tree size.
 
-the folded taco-shell mark is derived from an analytic boundary-cut shell membrane whose parametric equations and drafting coordinates are recorded in [`docs/PRIMITIVE.md`](docs/PRIMITIVE.md).
+the folded taco-shell mark is derived from an analytic boundary-cut shell membrane whose parametric equations and drafting coordinates are recorded in [`docs/primitive.md`](docs/primitive.md).
 
 ## outer boundary membrane for nested kinetic pods
 
@@ -159,7 +159,7 @@ across a `1,000x` increase in mounted nodes (`100` to `100,000`), independent c1
 | `architecture-lock.json` | mechanical lean-first, cavity-confinement, affirmative-language, symbol, and 0-import wasm contract |
 | `proofs/lean/*.lean` | lean 4.35.0 proofs (`policy.lean`, `algebra.lean`, `reverse_uno.lean`, `jolt_spec.lean`, `cavity_core.lean`, `softshell_focus.lean`, `kinetic_school.lean`) |
 | `assets/mark.svg`, `assets/mark-dark.svg` | canonical `512x512` folded boundary-cut soft-tortilla svg marks (light `#000000` and dark `#ffffff`) |
-| `docs/PRIMITIVE.md` | analytic euler elastica soft fold, boundary cut, filling strata `n2/n3a/n4/n5`, and drafting dimensions |
+| `docs/primitive.md` | analytic euler elastica soft fold, boundary cut, filling strata `n2/n3a/n4/n5`, and drafting dimensions |
 | `src/softshell_core.h`, `src/softshell_core.c` | freestanding iso c11 pass h reactive slab, `n3a` wake queue, `domain_merkle` focus, header seal, sensitive-ui guard, `n2` rewind, `n5` branches, and `224 B` `imp-9` seal |
 | `wasm/softshell.wasm` | zero-import `wasm32-simd128` core binary (`76,676 B`, `73` exports) |
 | `src/index.mjs`, `src/reconciler.mjs` | zero-dependency declarative esm component, hook, focus, header-seal, and sensitive-guard runtime |
