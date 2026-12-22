@@ -11,7 +11,7 @@
 CC       ?= cc
 WASM_CC  ?= /opt/homebrew/opt/llvm/bin/clang
 NODE     ?= node
-LEAN     ?= /private/tmp/lean-4.35.0/bin/lean
+LEAN     ?= $(shell command -v lean 2>/dev/null || echo lean)
 
 CFLAGS   := -O3 -std=c11 -Wall -Wextra -Werror -ffp-contract=off
 C0FLAGS  := -O0 -std=c11 -Wall -Wextra -Werror -ffp-contract=off
