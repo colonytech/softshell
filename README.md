@@ -141,7 +141,13 @@ measured on one apple m6 (`Mac18,5`, macos `27.0`, apple clang `21.0.0`, homebre
 - **exact `n2` rewind and zero-leak `n5` speculation:** midpoint and anchor `n2` rewinds restore node slabs, cell slabs, and `domain_merkle` subtree digests bit-for-bit (`memcmp == 0`, `restore_abs_err = 0.0`). concurrent `n5` speculative branches preview and roll back with `0` outer cross-talk, `0` leaked slots, and `1` coalesced free-list span.
 - **mechanical strip-ablation and two-point slope receipts:** `receipts/ablation-softshell.json` passes (`native rc = 0`, `stripped rc = 1` fail-closed), and `receipts/slope-softshell.json` passes across `100` to `100,000` mounted nodes (`logical_scale_span = 1000.0x`, `wasm_arena_bytes_ratio = 1.0000x` at `15,137,920 B`, `host_transfer_bytes_ratio = 1.0000x`, `native_step_ms_p50_ratio = 0.9936x`, `tamper = 256/256`, `idle_wake_frames = 0`).
 
-### fixed-boundary o(1) scaling across 100 to 100,000 mounted nodes (`4` dirty nodes / frame, `200` frames)
+### four dirty nodes per frame
+
+the [two-point probe](tests/slope_probe.mjs) reserves room for 100,064 nodes at both ends of the run. it times 31 batches of 32 frames. each frame changes four nodes, commits the edits, checks focus, the header and the guard, then settles the tree. the timer stops before each rewind.
+
+with 100 nodes mounted, the median time per frame was 24.966 µs. with 100,000 mounted, it was 24.806 µs. each [measurement](receipts/slope-softshell.json) covers the full call from javascript through wasm with an arena of 15,137,920 bytes.
+
+the [command-line benchmark](bin/softshell.mjs) below runs 200 frames and sizes each arena to the number of nodes in that row. the last column compares the native and wasm results after the same sequence of edits.
 
 | mounted nodes (`N`) | `n3a = 0` sleep | node + cell carriers | total arena slab | native c11 `-O3` (`us/frame`) | freestanding wasm (`us/frame`) | sealed chain digest (native == wasm) |
 |---:|---:|---:|---:|---:|---:|---|
