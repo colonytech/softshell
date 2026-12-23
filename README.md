@@ -6,7 +6,7 @@
 
 # softshell
 
-**fixed-boundary-cost reactive user-interface shell in lean 4.35.0, strict iso c11, `76,676 B` zero-import `wasm32-simd128`, and zero-dependency esm.**
+**fixed-boundary-cost reactive user-interface shell in lean 4.35.0, strict iso c11, `76,754 B` zero-import `wasm32-simd128`, and zero-dependency esm.**
 
 `softshell` replaces full-tree virtual-dom diffing with one statically bounded slab of `16`-byte pass h reactive node carriers (`SoftshellNode16`), paired `32`-byte state and layout cells (`SoftshellCell32`), inline 2-bit `n3a` wake trits, o(1) `domain_merkle` plus `compiled_focus` subtree invalidation, a `160`-byte sha-bit anti-bitdrift ui header seal (`softshell_header_seal` / `softshell_header_verify`), a `48`-byte bounded `<= 64`-owner `sensitive_ui_guard` capture interlock, reversible `n2` xor state history, isolated `n5` speculative branches, and a `224`-byte `imp-9` incremental vault seal. unchanged subtrees stay in `n3a = 0` (`sleep`) and verify unchanged in o(1) with `0` traversals, `0` hook re-evaluations, `0` dom mutations, and `0` optical writes while active components reconcile in o(dirty) time independent of total mounted tree size.
 
@@ -136,7 +136,7 @@ console.log(app.toString());
 measured on one apple m6 (`Mac18,5`, macos `27.0`, apple clang `21.0.0`, homebrew llvm `23.1.7`, node `v26.15.0`, lean `4.35.0`):
 
 - **lean 4.35.0 kernel proof check:** `7` modules (`1,162` lines, `67` theorems and lemmas, `62` `#print axioms` checks, `0` `sorry`, strictly standard axioms) pass `colony-strip-gate lean --verify-kernel proofs/lean`.
-- **bit-exact triple parity (`-O0 == -O3 == wasm32-simd128`):** `wasm/softshell.wasm` (`76,676 B`, `0` external imports, `73` exports) matches native c11 `-O0` and `-O3` bit-for-bit (`selftest_hash = 0x053eb843` at `N = 256`, `selftest_hash = 0xfc35be51` at `N = 1,024`, `0` byte differences across verification transcripts).
+- **bit-exact triple parity (`-O0 == -O3 == wasm32-simd128`):** `wasm/softshell.wasm` (`76,754 B`, `0` external imports, `73` exports) matches native c11 `-O0` and `-O3` bit-for-bit (`selftest_hash = 0x053eb843` at `N = 256`, `selftest_hash = 0xfc35be51` at `N = 1,024`, `0` byte differences across verification transcripts).
 - **fail-closed carrier, header, guard, and vault integrity (`negative_control` / `altered`):** `128/128` single-bit flips in `SoftshellNode16`, `256/256` single-bit flips in `SoftshellCell32`, `1,792/1,792` single-bit flips across `SoftshellSeal224`, `1,280/1,280` single-bit flips across `SoftshellHeaderSeal`, and `384/384` single-bit flips across `SoftshellSensitiveGuard` fail closed under `crc-17` (`0x1685B`), sha-256, siphash-2-4-128, and `imp-9` verification.
 - **exact `n2` rewind and zero-leak `n5` speculation:** midpoint and anchor `n2` rewinds restore node slabs, cell slabs, and `domain_merkle` subtree digests bit-for-bit (`memcmp == 0`, `restore_abs_err = 0.0`). concurrent `n5` speculative branches preview and roll back with `0` outer cross-talk, `0` leaked slots, and `1` coalesced free-list span.
 - **mechanical strip-ablation and two-point slope receipts:** `receipts/ablation-softshell.json` passes (`native rc = 0`, `stripped rc = 1` fail-closed), and `receipts/slope-softshell.json` passes across `100` to `100,000` mounted nodes (`logical_scale_span = 1000.0x`, `wasm_arena_bytes_ratio = 1.0000x` at `15,137,920 B`, `host_transfer_bytes_ratio = 1.0000x`, `native_step_ms_p50_ratio = 0.9936x`, `tamper = 256/256`, `idle_wake_frames = 0`).
@@ -167,7 +167,7 @@ across a `1,000x` increase in mounted nodes (`100` to `100,000`), independent c1
 | `assets/mark.svg`, `assets/mark-dark.svg` | canonical `512x512` folded boundary-cut soft-tortilla svg marks (light `#000000` and dark `#ffffff`) |
 | `docs/primitive.md` | analytic euler elastica soft fold, boundary cut, filling strata `n2/n3a/n4/n5`, and drafting dimensions |
 | `src/softshell_core.h`, `src/softshell_core.c` | freestanding iso c11 pass h reactive slab, `n3a` wake queue, `domain_merkle` focus, header seal, sensitive-ui guard, `n2` rewind, `n5` branches, and `224 B` `imp-9` seal |
-| `wasm/softshell.wasm` | zero-import `wasm32-simd128` core binary (`76,676 B`, `73` exports) |
+| `wasm/softshell.wasm` | zero-import `wasm32-simd128` core binary (`76,754 B`, `73` exports). a module that links several cores compiles them with `-DCOLONY_CAVITY_SHIM` and supplies `memcpy`, `memset` and `memmove` once |
 | `src/index.mjs`, `src/reconciler.mjs` | zero-dependency declarative esm component, hook, focus, header-seal, and sensitive-guard runtime |
 | `src/liquidlight-bridge.mjs` | `1:1` `n3a` dirty-aperture wake bridge and capture-interlock check for `liquidlight` |
 | `src/softspace-port.mjs` | uniform reactive port adapter for `softspace` and `softerspace` cavities (`pbit`, `water`, `beach`, `brot`, `fluid`, `denserender`, `computer`, `pricklypair`, `minefield`, `speedrunpapi`) |

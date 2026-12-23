@@ -47,7 +47,7 @@ static uint32_t ss_diff_bytes(const void *a, const void *b, uint64_t n) {
     return d;
 }
 
-#if defined(__wasm__)
+#if defined(__wasm__) && !defined(COLONY_CAVITY_SHIM) /* a cavity that links several cores supplies these once */
 void *memcpy(void *dst, const void *src, size_t n) {
     ss_copy(dst, src, (uint64_t)n);
     return dst;
@@ -222,7 +222,7 @@ static const uint32_t SS_SHA_K[64] = {
     0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
 };
 
-static void ss_sha256_block(uint32_t st[8], const uint8_t blk[64]) {
+static void ss_sha256_block(uint32_t st[8], const uint8_t *blk) { /* 64 bytes at blk */
     uint32_t w[64];
     for (int i = 0; i < 16; i++) {
         w[i] = ((uint32_t)blk[4 * i] << 24) | ((uint32_t)blk[4 * i + 1] << 16)
@@ -267,13 +267,14 @@ static void ss_sha256_update(SsSha256Ctx *ctx, const uint8_t *msg, uint64_t len)
     ctx->total_len += len;
     uint64_t off = 0u;
     if (ctx->buf_len > 0u) {
-        uint32_t need = 64u - ctx->buf_len;
+        const uint32_t held = ctx->buf_len & 63u; /* a block is held only while it is short */
+        const uint32_t need = 64u - held;
         if (len < need) {
-            ss_copy(ctx->buf + ctx->buf_len, msg, len);
+            ss_copy(ctx->buf + held, msg, len);
             ctx->buf_len += (uint32_t)len;
             return;
         }
-        ss_copy(ctx->buf + ctx->buf_len, msg, need);
+        ss_copy(ctx->buf + held, msg, need);
         ss_sha256_block(ctx->st, ctx->buf);
         ctx->buf_len = 0u;
         off += need;
@@ -283,8 +284,9 @@ static void ss_sha256_update(SsSha256Ctx *ctx, const uint8_t *msg, uint64_t len)
         off += 64u;
     }
     if (off < len) {
-        ctx->buf_len = (uint32_t)(len - off);
-        ss_copy(ctx->buf, msg + off, ctx->buf_len);
+        const uint32_t rest = (uint32_t)(len - off) & 63u;
+        ctx->buf_len = rest;
+        ss_copy(ctx->buf, msg + off, rest);
     }
 }
 
