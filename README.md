@@ -8,6 +8,8 @@
 
 **fixed-boundary-cost reactive user-interface shell in lean 4.35.0, strict iso c11, `76,754 B` zero-import `wasm32-simd128`, and zero-dependency esm.**
 
+softshell made four interface edits per frame in a median 24.966 µs at 100 mounted nodes and 24.806 µs at 100,000 nodes. both runs used a 15,137,920-byte wasm arena. timing covered the edits through settling. rewind ran afterward and restored the original state. [read the slope receipt](receipts/slope-softshell.json).
+
 `softshell` replaces full-tree virtual-dom diffing with one statically bounded slab of `16`-byte pass h reactive node carriers (`SoftshellNode16`), paired `32`-byte state and layout cells (`SoftshellCell32`), inline 2-bit `n3a` wake trits, o(1) `domain_merkle` plus `compiled_focus` subtree invalidation, a `160`-byte sha-bit anti-bitdrift ui header seal (`softshell_header_seal` / `softshell_header_verify`), a `48`-byte bounded `<= 64`-owner `sensitive_ui_guard` capture interlock, reversible `n2` xor state history, isolated `n5` speculative branches, and a `224`-byte `imp-9` incremental vault seal. unchanged subtrees stay in `n3a = 0` (`sleep`) and verify unchanged in o(1) with `0` traversals, `0` hook re-evaluations, `0` dom mutations, and `0` optical writes while active components reconcile in o(dirty) time independent of total mounted tree size.
 
 the folded taco-shell mark is derived from an analytic boundary-cut shell membrane whose parametric equations and drafting coordinates are recorded in [`docs/primitive.md`](docs/primitive.md).
