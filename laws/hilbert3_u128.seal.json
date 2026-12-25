@@ -1,0 +1,6 @@
+{"glean": "0.8.0", "world": "ss_kernel", "closed": true, "bytes": "sizeof(uint64_t) * (1) + sizeof(uint64_t) * (1) + sizeof(uint64_t) * (1) + sizeof(uint32_t) * (4)",
+ "registers": [{"name": "key", "type": "uint64_t", "from": 0, "numbers": 18446744073709551616, "laid": ["1"]}, {"name": "lo", "type": "uint64_t", "from": 0, "numbers": 18446744073709551616, "laid": ["1"]}, {"name": "hi", "type": "uint64_t", "from": 0, "numbers": 18446744073709551616, "laid": ["1"]}, {"name": "x", "type": "uint32_t", "from": 0, "numbers": 4294967296, "laid": ["4"]}, {"name": "tmp", "type": "uint32_t", "from": 0, "numbers": 4294967296, "laid": []}, {"name": "cry", "type": "uint64_t", "from": 0, "numbers": 18446744073709551616, "laid": []}],
+ "lent": ["tmp", "cry"],
+ "fns": ["ss_bit_at", "ss_low_mask", "ss_tri_bit", "ss_key_axis", "ss_ult"],
+ "laws": [{"name": "ss_hilbert3", "given": "ss_kernel *w, int64_t bits", "rungs": 0, "borrows": 4, "strung": 0, "asks": []}, {"name": "ss_add128", "given": "ss_kernel *w, int64_t blo, int64_t bhi", "rungs": 0, "borrows": 1, "strung": 0, "asks": []}],
+ "foreign": []}
